@@ -1,10 +1,10 @@
 # Playground
 
-A pile of small, one-off HTML5 games, built to be played on a phone in portrait.
+HTML5 games built to be played on a phone in portrait, one-handed.
 
-No build step, no framework, no dependencies at runtime. Each game is a folder
-with an `index.html` and a `game.js` that imports a few shared helpers. Open a
-file, edit it, refresh — that's the whole loop.
+Deployed as a static site on GitHub Pages. Each game lives in `games/<id>/`
+with its own `index.html` and `game.js`, optionally importing the shared mobile
+helpers.
 
 ## Playing on your phone
 
