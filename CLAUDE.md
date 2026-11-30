@@ -1,21 +1,21 @@
 # Working in this repo
 
-Small, one-off HTML5 games played on a phone **in portrait, one-handed**. Read
-`README.md` first for the layout and the shared API — this file covers the
-conventions and the traps that aren't obvious from the code.
+HTML5 games played on a phone **in portrait, one-handed** — meant to be played
+while holding a baby in the other hand. Read `README.md` first for the layout
+and the shared API — this file covers the conventions and the traps that aren't
+obvious from the code.
 
 ## The constraints that matter
 
-Every decision here follows from three things:
-
-1. **Portrait phone, one thumb.** Not a desktop game that happens to work on a
-   phone. Touch targets ≥44px. Nothing important in the top corners.
-2. **Zero build step.** No framework, no bundler, no runtime dependencies. Edit
-   a file, refresh, done. Adding tooling is the one change that would ruin this
-   repo's whole point — don't, unless explicitly asked.
-3. **One-off games.** These are throwaway toys. Prefer a small self-contained
-   game over an abstraction shared between two games. Duplication is cheaper
-   here than coupling.
+1. **Portrait phone, one thumb (hard requirement).** Every game must be
+   genuinely playable one-handed in portrait while holding a baby in the other
+   hand — not a desktop game squeezed onto a phone. Touch targets ≥44px. Nothing
+   important in the top corners.
+2. **Static hosting on GitHub Pages.** Everything must run as a static site on
+   GitHub Pages (no backend server required). Libraries, dependencies, or a CI
+   build step are fine when a game benefits from them — just make sure
+   `.github/workflows/deploy.yml` and `scripts/build-pages.sh` still produce a
+   working static site and PR previews.
 
 ## Adding a game
 
@@ -49,34 +49,6 @@ A game too big for one sitting keeps its design in `docs/<id>/` (outside
   band under every game that no CSS unit, `lvh` included, reaches past
   (WebKit bug 301108). iOS reads the style only when the app is added to the
   home screen.
-
-### Designing for feel
-
-- **Match progression to the core mechanic.** Don't default to a generic
-  between-level power-up picker if it interrupts the loop. Progression should
-  grow out of the game's own verb (maps, mastery goals, unlockable tools) and
-  gate unlocks sequentially so players can't skip ahead by grinding early
-  stages.
-- **Teach by doing on screen 1.** Tiny HUD hints get ignored. Show the first
-  gesture with an animated cue, guide any timing-sensitive mechanic with a
-  forgiving slow-down on the first try, and point diegetic labels directly at
-  newly introduced elements.
-- **Keep timing windows honest to the genre.** Don't mix deliberate
-  aim-and-think mechanics with accidental twitch-reflex windows. Check reaction
-  windows in milliseconds during simulation; if an action is meant to feel
-  deliberate, give the thumb generous time (slow-mo, magnetic detents, readable
-  rates).
-- **Previews must be WYSIWYG.** Trajectory guides, aim assists, and indicators
-  must share the exact collision math of live play, never use a looser hit
-  threshold than the real check, and only highlight the currently valid
-  objective.
-- **Protect the bottom thumb spot.** The primary continue/next action belongs
-  in the easiest bottom thumb target — never a secondary mode. Provide a safe
-  2-step progress reset early so replaying from scratch is painless.
-- **Verify solvability and screenshots before opening a PR.** Sweep generated
-  or handcrafted levels in Node to confirm collectibles and win paths actually
-  line up, and visually inspect Playwright screenshots on both small (320px)
-  and standard portrait viewports to catch text overflow and overlapping cues.
 
 ## Git
 
@@ -117,7 +89,8 @@ flush landings keep full width. Camera follows the tower as it rises.
 ## Deploying
 
 Merging a PR to `main` → `.github/workflows/deploy.yml` → GitHub Pages.
-Nothing to run by hand; the site is the repo root, there's no build.
+Nothing to run by hand; `scripts/build-pages.sh` assembles the static site
+(currently directly from the repo root).
 
 **Every open PR is playable before it merges**, at
 `https://danielshaulov.github.io/playground/pr/<number>/` (all of them listed
