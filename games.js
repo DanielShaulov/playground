@@ -65,7 +65,7 @@ export const GAMES = [
   {
     id: "lantern-keep",
     title: "Lantern Keep",
-    blurb: "Spin the 3D tower, shove goblins off the ledges.",
+    blurb: "Spin the 3D tower, shove foes off ledges, keep your lantern burning.",
     icon: "🏮",
   },
 ];

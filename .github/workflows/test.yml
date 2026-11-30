@@ -30,6 +30,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run test:lantern-keep
       - run: npm run test:broadside
       - run: npm run test:perihelion
       - run: npm run test:ferment
@@ -50,6 +51,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run test:lantern-keep:sim
       - run: npm run test:ferment:sim
       - run: npm run test:honey-hollow:sim
 
@@ -68,6 +70,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:site
+      - run: npm run test:lantern-keep:browser
       - run: npm run test:broadside:browser
       - run: npm run test:perihelion:browser
       - run: npm run test:ferment:browser

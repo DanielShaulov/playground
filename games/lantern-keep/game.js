@@ -1,23 +1,44 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { createStore } from "../../shared/storage.js";
 import {
-  FLOOR_1,
-  createInitialState,
-  cloneSnapshot,
-  restoreSnapshot,
+  CHAPTERS,
+  ENEMY_TYPES,
+  MUTATIONS,
+  KEEP_UPGRADES,
+  createDefaultMeta,
+  getUpgradeCost,
+  buyKeepUpgrade,
+} from "./core/content.js";
+import { keyOf } from "./core/generator.js";
+import {
+  createRun,
+  getLanternVisionRadius,
+  isTileLit,
   getValidSteps,
   getValidShoves,
+  getValidBraziers,
+  getValidGrapples,
+  canCastFlare,
   applyStep,
   applyShove,
-  applyEnemyTurn,
-  keyOf,
-} from "./rules.js";
-import { createMaterialLibrary } from "./textures.js";
+  applyGrapple,
+  applyLightBrazier,
+  applyFlare,
+  applyWait,
+  applyRewind,
+  claimEmberAltar,
+  ascendNextFloor,
+  serializeRun,
+  deserializeRun,
+  tileAt,
+} from "./core/engine.js";
+import { getChapterMaterials } from "./textures.js";
 import {
   gridToWorld,
   buildTowerDiorama,
   createKnightMesh,
-  createGoblinMesh,
+  createEnemyMesh,
+  createBombMesh,
   createHighlightMeshes,
 } from "./meshes.js";
 
@@ -25,24 +46,88 @@ const store = createStore("lantern-keep");
 
 // --- DOM refs ---
 const canvas = document.getElementById("lk-canvas");
+const hudEl = document.getElementById("lk-hud");
+const dockEl = document.getElementById("lk-dock");
 const floorEl = document.getElementById("lk-floor");
-const heartsEl = document.getElementById("lk-hearts");
+const flamesEl = document.getElementById("lk-flames");
 const goalEl = document.getElementById("lk-goal");
+const btnAscend = document.getElementById("btn-ascend");
 const toastEl = document.getElementById("lk-toast");
-const overlayEl = document.getElementById("lk-overlay");
-const ovBadgeEl = document.getElementById("ov-badge");
-const ovTitleEl = document.getElementById("ov-title");
-const ovSubEl = document.getElementById("ov-sub");
-const btnStep = document.getElementById("btn-step");
+
 const btnShove = document.getElementById("btn-shove");
-const btnUndo = document.getElementById("btn-undo");
+const btnFlare = document.getElementById("btn-flare");
+const lblFlare = document.getElementById("lbl-flare");
+const btnWait = document.getElementById("btn-wait");
+const btnRewind = document.getElementById("btn-rewind");
+const lblRewind = document.getElementById("lbl-rewind");
 const btnRotL = document.getElementById("btn-rot-l");
 const btnRotR = document.getElementById("btn-rot-r");
-const btnReset = document.getElementById("btn-reset");
+const btnKeep = document.getElementById("btn-keep");
+const btnRelics = document.getElementById("btn-relics");
 const btnMute = document.getElementById("btn-mute");
-const btnReplay = document.getElementById("btn-replay");
 
-// --- Lightweight Web Audio SFX ---
+const titleEl = document.getElementById("lk-title");
+const metaEmbersEl = document.getElementById("meta-embers");
+const metaBestEl = document.getElementById("meta-best");
+const metaWinsEl = document.getElementById("meta-wins");
+const btnContinue = document.getElementById("btn-continue");
+const btnNewRun = document.getElementById("btn-new-run");
+const btnOpenHearth = document.getElementById("btn-open-hearth");
+
+const hearthEl = document.getElementById("lk-hearth");
+const hearthEmbersEl = document.getElementById("hearth-embers");
+const hearthListEl = document.getElementById("hearth-list");
+const btnCloseHearth = document.getElementById("btn-close-hearth");
+
+const relicDrawerEl = document.getElementById("lk-relic-drawer");
+const relicListEl = document.getElementById("relic-list");
+const btnCloseRelics = document.getElementById("btn-close-relics");
+
+const altarModalEl = document.getElementById("lk-altar-modal");
+const altarTitleEl = document.getElementById("altar-title");
+const altarDescEl = document.getElementById("altar-desc");
+const btnAltarAccept = document.getElementById("btn-altar-accept");
+const btnAltarDecline = document.getElementById("btn-altar-decline");
+
+const endEl = document.getElementById("lk-end");
+const endBadgeEl = document.getElementById("end-badge");
+const endTitleEl = document.getElementById("end-title");
+const endSubEl = document.getElementById("end-sub");
+const endEmbersEl = document.getElementById("end-embers");
+const btnEndHearth = document.getElementById("btn-end-hearth");
+const btnEndAgain = document.getElementById("btn-end-again");
+
+// --- Persistent Meta & Save Helpers ---
+function loadMeta() {
+  const def = createDefaultMeta();
+  const saved = store.get("meta", null);
+  if (!saved) return def;
+  return {
+    embers: Number(saved.embers) || 0,
+    upgrades: { ...def.upgrades, ...(saved.upgrades || {}) },
+    stats: { ...def.stats, ...(saved.stats || {}) },
+  };
+}
+
+let meta = loadMeta();
+function saveMeta() {
+  store.set("meta", meta);
+}
+
+function saveActiveRun(r) {
+  if (!r || r.status !== "playing") {
+    store.remove("activeRun");
+    return;
+  }
+  store.set("activeRun", serializeRun(r));
+}
+
+function loadActiveRun() {
+  const raw = store.get("activeRun", null);
+  return raw ? deserializeRun(raw) : null;
+}
+
+// --- Web Audio Synth ---
 let audioCtx = null;
 let muted = Boolean(store.get("muted", false));
 btnMute.textContent = muted ? "🔇 Muted" : "🔊 Sound";
@@ -57,7 +142,7 @@ function ensureAudio() {
   return audioCtx;
 }
 
-function tone(freq, dur, type = "triangle", vol = 0.13, slideTo = null) {
+function tone(freq, dur, type = "triangle", vol = 0.12, slideTo = null) {
   const ac = ensureAudio();
   if (!ac) return;
   const now = ac.currentTime;
@@ -75,29 +160,33 @@ function tone(freq, dur, type = "triangle", vol = 0.13, slideTo = null) {
 }
 
 const sfx = {
-  step() {
-    tone(210, 0.075, "triangle", 0.12, 310);
+  step: () => tone(215, 0.075, "triangle", 0.11, 310),
+  rotate: () => tone(175, 0.08, "sine", 0.06, 235),
+  shove: () => tone(165, 0.14, "sawtooth", 0.12, 78),
+  fall: () => tone(520, 0.4, "sine", 0.12, 105),
+  hit: () => tone(135, 0.16, "square", 0.12, 65),
+  brazier: () => {
+    tone(330, 0.15, "triangle", 0.12, 520);
+    setTimeout(() => tone(520, 0.18, "sine", 0.1, 660), 70);
   },
-  rotate() {
-    tone(175, 0.08, "sine", 0.06, 235);
+  flare: () => {
+    tone(280, 0.28, "sawtooth", 0.12, 740);
+    setTimeout(() => tone(587, 0.25, "triangle", 0.13, 880), 60);
   },
-  shove() {
-    tone(165, 0.14, "sawtooth", 0.12, 78);
+  bomb: () => tone(110, 0.32, "sawtooth", 0.16, 42),
+  altar: () => {
+    [440, 554.37, 659.25].forEach((f, i) =>
+      setTimeout(() => tone(f, 0.2, "triangle", 0.12), i * 65),
+    );
   },
-  fall() {
-    tone(520, 0.42, "sine", 0.12, 105);
-  },
-  hit() {
-    tone(135, 0.16, "square", 0.12, 65);
-  },
-  win() {
+  win: () => {
     [392, 523.25, 659.25, 783.99].forEach((f, i) =>
-      setTimeout(() => tone(f, 0.24, "triangle", 0.14), i * 80),
+      setTimeout(() => tone(f, 0.24, "triangle", 0.13), i * 80),
     );
   },
 };
 
-// --- Three.js Renderer, Scene & Camera ---
+// --- Three.js Renderer, Scene & Lighting ---
 const renderer = new THREE.WebGLRenderer({
   canvas,
   antialias: true,
@@ -122,29 +211,27 @@ const camState = {
   dist: 14.2,
 };
 
-// Twilight atmosphere lighting (cool moonlit indigo + warm golden torch bounce)
-const hemiLight = new THREE.HemisphereLight("#7b8ce6", "#2c1e42", 0.92);
+const hemiLight = new THREE.HemisphereLight("#7d8ee8", "#2d1f44", 0.86);
 scene.add(hemiLight);
 
-const moonLight = new THREE.DirectionalLight("#c5d4ff", 1.35);
+const moonLight = new THREE.DirectionalLight("#c8d7ff", 1.2);
 moonLight.position.set(-5.5, 11.5, 6.5);
 moonLight.castShadow = true;
 moonLight.shadow.mapSize.set(1024, 1024);
 moonLight.shadow.camera.near = 2;
 moonLight.shadow.camera.far = 26;
-moonLight.shadow.camera.left = -5.6;
-moonLight.shadow.camera.right = 5.6;
-moonLight.shadow.camera.top = 5.6;
-moonLight.shadow.camera.bottom = -5.6;
+moonLight.shadow.camera.left = -5.8;
+moonLight.shadow.camera.right = 5.8;
+moonLight.shadow.camera.top = 5.8;
+moonLight.shadow.camera.bottom = -5.8;
 moonLight.shadow.bias = -0.0012;
 moonLight.shadow.normalBias = 0.032;
 scene.add(moonLight);
 
-const warmRim = new THREE.DirectionalLight("#ffba73", 0.38);
+const warmRim = new THREE.DirectionalLight("#ffba73", 0.32);
 warmRim.position.set(6.5, 4.2, -5.5);
 scene.add(warmRim);
 
-// Subtle twilight starfield in background
 function createStarfield() {
   const count = 140;
   const positions = new Float32Array(count * 3);
@@ -158,32 +245,42 @@ function createStarfield() {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  const mat = new THREE.PointsMaterial({
-    color: "#dbeafe",
-    size: 0.12,
-    transparent: true,
-    opacity: 0.65,
-  });
-  return new THREE.Points(geo, mat);
+  return new THREE.Points(
+    geo,
+    new THREE.PointsMaterial({ color: "#dbeafe", size: 0.12, transparent: true, opacity: 0.65 }),
+  );
 }
 const starfield = createStarfield();
 scene.add(starfield);
 
-// --- Build Procedural Materials & Floor 1 Diorama ---
-const mats = createMaterialLibrary();
-const diorama = buildTowerDiorama(FLOOR_1, mats);
-scene.add(diorama.root);
-
 const highlights = createHighlightMeshes();
 scene.add(highlights.group);
 
-// --- Units, Animations & Particle FX ---
-const knight = createKnightMesh(mats);
+// --- Live 3D World State ---
+let run = null;
+let screenMode = "title"; // "title" | "playing" | "ended"
+let shovePreview = false;
+let busy = false;
+let pendingEmberAltar = null;
+
+let activeMats = getChapterMaterials("watchtower");
+let diorama = null;
+let knight = createKnightMesh(activeMats);
 scene.add(knight.root);
 
-const goblinMeshes = new Map(); // enemy.id -> { root, body, alertGem, anim }
+const enemyMeshes = new Map();
+const bombMeshes = new Map();
 const fallingUnits = [];
+const crumblingTiles = [];
 const particles = [];
+
+let knightAnim = {
+  from: new THREE.Vector3(),
+  to: new THREE.Vector3(),
+  t: 1,
+  shove: null,
+  flareT: 1,
+};
 
 const particleGeo = new THREE.SphereGeometry(0.055, 6, 6);
 function spawnBurst(worldPos, colorHex, count = 12, speed = 2.4) {
@@ -209,111 +306,26 @@ function spawnEmber(worldPos) {
   const mesh = new THREE.Mesh(particleGeo, mat);
   mesh.scale.setScalar(0.55);
   mesh.position.set(
-    worldPos.x + (Math.random() - 0.5) * 0.14,
+    worldPos.x + (Math.random() - 0.5) * 0.18,
     worldPos.y + 0.08,
-    worldPos.z + (Math.random() - 0.5) * 0.14,
+    worldPos.z + (Math.random() - 0.5) * 0.18,
   );
   scene.add(mesh);
   particles.push({
     mesh,
     vel: new THREE.Vector3(
       (Math.random() - 0.5) * 0.22,
-      0.85 + Math.random() * 0.55,
+      0.9 + Math.random() * 0.55,
       (Math.random() - 0.5) * 0.22,
     ),
     gravity: -0.2,
-    life: 0.65 + Math.random() * 0.55,
+    life: 0.65 + Math.random() * 0.5,
     maxLife: 1.15,
   });
 }
 
-// --- Game State ---
-let state = createInitialState(FLOOR_1);
-let history = [];
-let mode = "step"; // "step" | "shove"
-let busy = false;
-let knightAnim = { from: new THREE.Vector3(), to: new THREE.Vector3(), t: 1, shove: null };
-
 function dirToYaw(dx, dz) {
   return Math.atan2(dx, dz);
-}
-
-function syncUnitsFromState(instant = false) {
-  const kp = gridToWorld(state.player.x, state.player.z, state.player.h);
-  if (instant) {
-    knight.root.position.copy(kp);
-    knightAnim.from.copy(kp);
-    knightAnim.to.copy(kp);
-    knightAnim.t = 1;
-    knightAnim.shove = null;
-  }
-  knight.root.rotation.y = dirToYaw(state.player.facing.dx, state.player.facing.dz);
-
-  const liveIds = new Set(state.enemies.map((e) => e.id));
-  for (const [id, gm] of goblinMeshes.entries()) {
-    if (!liveIds.has(id)) {
-      scene.remove(gm.root);
-      goblinMeshes.delete(id);
-    }
-  }
-
-  for (const e of state.enemies) {
-    let gm = goblinMeshes.get(e.id);
-    const ep = gridToWorld(e.x, e.z, e.h);
-    if (!gm) {
-      gm = createGoblinMesh(mats);
-      gm.anim = { from: ep.clone(), to: ep.clone(), t: 1, attack: null };
-      gm.root.position.copy(ep);
-      scene.add(gm.root);
-      goblinMeshes.set(e.id, gm);
-    } else if (instant) {
-      gm.root.position.copy(ep);
-      gm.anim.from.copy(ep);
-      gm.anim.to.copy(ep);
-      gm.anim.t = 1;
-      gm.anim.attack = null;
-    }
-    gm.root.rotation.y = dirToYaw(e.facing.dx, e.facing.dz);
-    const adj =
-      Math.abs(e.x - state.player.x) + Math.abs(e.z - state.player.z) === 1 &&
-      Math.abs(e.h - state.player.h) <= 1;
-    gm.alertGem.visible = state.status === "playing" && adj;
-  }
-}
-
-function rebuildHighlights() {
-  while (highlights.group.children.length > 0) {
-    highlights.group.remove(highlights.group.children[0]);
-  }
-  if (busy || state.status !== "playing") return;
-
-  const steps = getValidSteps(state);
-  const shoves = getValidShoves(state);
-
-  if (mode === "step") {
-    for (const s of steps) {
-      const p = gridToWorld(s.x, s.z, s.h);
-      const frame = highlights.makeTileFrame("#38f8ff", 0.24);
-      frame.position.set(p.x, p.y + 0.015, p.z);
-      highlights.group.add(frame);
-    }
-  }
-
-  // Always highlight adjacent shoveable goblins subtly (brighter + 3D knockback arrow in SHOVE mode!)
-  for (const sh of shoves) {
-    const p = gridToWorld(sh.x, sh.z, sh.enemy.h);
-    const col = sh.outcome === "abyss" ? "#facc15" : "#fb923c";
-    const frame = highlights.makeTileFrame(col, mode === "shove" ? 0.36 : 0.2);
-    frame.position.set(p.x, p.y + 0.018, p.z);
-    highlights.group.add(frame);
-
-    if (mode === "shove") {
-      const arrow = highlights.makeKnockbackArrow(col);
-      arrow.position.set(p.x, p.y + 0.62, p.z);
-      arrow.rotation.y = dirToYaw(sh.dx, sh.dz);
-      highlights.group.add(arrow);
-    }
-  }
 }
 
 let toastTimer = null;
@@ -321,77 +333,445 @@ function showToast(msg) {
   toastEl.textContent = msg;
   toastEl.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1650);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1750);
+}
+
+// --- Chapter Lighting & Diorama Rebuild ---
+function applyChapterTheme(chapterId) {
+  const ch = CHAPTERS.find((c) => c.id === chapterId) || CHAPTERS[0];
+  document.body.classList.remove("chapter-watchtower", "chapter-crypt", "chapter-spire");
+  document.body.classList.add(`chapter-${ch.id}`);
+  hemiLight.color.set(ch.palette.hemiSky);
+  hemiLight.groundColor.set(ch.palette.hemiGround);
+  moonLight.color.set(ch.palette.moonColor);
+  warmRim.color.set(ch.palette.rimColor);
+  activeMats = getChapterMaterials(ch.id);
+}
+
+function rebuildFloorScene() {
+  if (!run) return;
+  applyChapterTheme(run.chapterId);
+
+  if (diorama) scene.remove(diorama.root);
+  for (const em of enemyMeshes.values()) scene.remove(em.root);
+  enemyMeshes.clear();
+  for (const bm of bombMeshes.values()) scene.remove(bm.root);
+  bombMeshes.clear();
+  for (const fu of fallingUnits) scene.remove(fu.mesh.root);
+  fallingUnits.length = 0;
+  crumblingTiles.length = 0;
+
+  diorama = buildTowerDiorama(run, activeMats);
+  scene.add(diorama.root);
+
+  syncWorldFromRun(true);
+  rebuildHighlights();
+  updateHud();
+}
+
+function syncWorldFromRun(instant = false) {
+  if (!run || !diorama) return;
+
+  // Knight
+  const kp = gridToWorld(run.player.x, run.player.z, run.player.h);
+  if (instant) {
+    knight.root.position.copy(kp);
+    knightAnim.from.copy(kp);
+    knightAnim.to.copy(kp);
+    knightAnim.t = 1;
+    knightAnim.shove = null;
+  }
+  knight.root.rotation.y = dirToYaw(run.player.facing.dx, run.player.facing.dz);
+
+  // Braziers
+  for (const b of run.braziers) {
+    const bm = diorama.brazierMeshes.get(b.id);
+    if (bm) bm.flameGroup.visible = Boolean(b.lit);
+  }
+
+  // Altars (respect Fog of War + Altar Beacon Keep upgrade!)
+  for (const a of run.altars) {
+    const am = diorama.altarMeshes.get(a.id);
+    if (!am) continue;
+    if (a.claimed) {
+      am.root.visible = false;
+      continue;
+    }
+    const lit = isTileLit(run, a.x, a.z);
+    am.root.visible = lit || run.modifiers.altarSight;
+    am.crystal.visible = lit;
+    am.glow.visible = lit;
+    am.beacon.visible = !lit && run.modifiers.altarSight;
+  }
+
+  // Enemies (hidden in True Fog of War until their tile is lit!)
+  const liveEnemyIds = new Set(run.enemies.map((e) => e.id));
+  for (const [id, em] of enemyMeshes.entries()) {
+    if (!liveEnemyIds.has(id)) {
+      scene.remove(em.root);
+      enemyMeshes.delete(id);
+    }
+  }
+
+  for (const e of run.enemies) {
+    let em = enemyMeshes.get(e.id);
+    const ep = gridToWorld(e.x, e.z, e.h);
+    if (!em) {
+      em = createEnemyMesh(e.kind, e.maxHp, activeMats);
+      em.anim = { from: ep.clone(), to: ep.clone(), t: 1, attack: null };
+      em.root.position.copy(ep);
+      scene.add(em.root);
+      enemyMeshes.set(e.id, em);
+    } else if (instant) {
+      em.root.position.copy(ep);
+      em.anim.from.copy(ep);
+      em.anim.to.copy(ep);
+      em.anim.t = 1;
+      em.anim.attack = null;
+    }
+    em.root.rotation.y = dirToYaw(e.facing.dx, e.facing.dz);
+    const visible = screenMode === "title" || isTileLit(run, e.x, e.z);
+    em.root.visible = visible;
+    em.alertGem.visible = visible && Boolean(e.intent) && e.stunTurns <= 0;
+    em.stunHalo.visible = visible && e.stunTurns > 0;
+    if (em.hpBar) {
+      em.hpBar.pips.forEach((pip, idx) => {
+        pip.visible = idx < e.hp;
+      });
+    }
+  }
+
+  // Live Ember Bombs
+  const liveBombIds = new Set(run.bombs.map((b) => b.id));
+  for (const [id, bm] of bombMeshes.entries()) {
+    if (!liveBombIds.has(id)) {
+      scene.remove(bm.root);
+      bombMeshes.delete(id);
+    }
+  }
+  for (const b of run.bombs) {
+    let bm = bombMeshes.get(b.id);
+    const bp = gridToWorld(b.x, b.z, b.h);
+    if (!bm) {
+      bm = createBombMesh(activeMats);
+      bm.anim = { from: bp.clone(), to: bp.clone(), t: 1 };
+      bm.root.position.copy(bp);
+      scene.add(bm.root);
+      bombMeshes.set(b.id, bm);
+    } else if (instant) {
+      bm.root.position.copy(bp);
+      bm.anim.from.copy(bp);
+      bm.anim.to.copy(bp);
+      bm.anim.t = 1;
+    }
+    bm.root.visible = isTileLit(run, b.x, b.z);
+  }
+}
+
+function rebuildHighlights() {
+  while (highlights.group.children.length > 0) {
+    highlights.group.remove(highlights.group.children[0]);
+  }
+  if (!run || screenMode !== "playing" || busy || run.status !== "playing") return;
+
+  // 1. Crimson 1-Turn Telegraphs (for all illuminated enemies & live bombs!)
+  const dangerSeen = new Set();
+  const markDanger = (x, z) => {
+    const t = tileAt(run, x, z);
+    if (!t) return;
+    const k = keyOf(x, z);
+    if (dangerSeen.has(k)) return;
+    dangerSeen.add(k);
+    const p = gridToWorld(x, z, t.h);
+    const frame = highlights.makeTileFrame("#ff3b5c", 0.34);
+    frame.position.set(p.x, p.y + 0.024, p.z);
+    highlights.group.add(frame);
+  };
+
+  for (const e of run.enemies) {
+    if (!e.intent || e.stunTurns > 0) continue;
+    if (!isTileLit(run, e.x, e.z)) continue;
+    const it = e.intent;
+    if (it.target) markDanger(it.target.x, it.target.z);
+    if (it.targets) for (const c of it.targets) markDanger(c.x, c.z);
+    if (it.path && it.path.length > 0) {
+      for (const c of it.path) markDanger(c.x, c.z);
+      const fromW = gridToWorld(e.x, e.z, e.h).add(new THREE.Vector3(0, 0.45, 0));
+      const last = it.path[it.path.length - 1];
+      const toW = gridToWorld(last.x, last.z, last.h ?? e.h).add(new THREE.Vector3(0, 0.45, 0));
+      highlights.group.add(
+        highlights.makeTelegraphBeam(
+          fromW,
+          toW,
+          it.kind === "shadow_lance" ? "#c084fc" : "#ff3b5c",
+        ),
+      );
+    }
+  }
+
+  for (const b of run.bombs) {
+    if (!isTileLit(run, b.x, b.z)) continue;
+    for (const [dx, dz] of [
+      [0, 0],
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      markDanger(b.x + dx, b.z + dz);
+    }
+  }
+
+  // Wildfire burning tiles
+  for (const ft of run.fireTiles) {
+    const t = tileAt(run, ft.x, ft.z);
+    if (!t) continue;
+    const p = gridToWorld(ft.x, ft.z, t.h);
+    const frame = highlights.makeTileFrame("#fb923c", 0.38);
+    frame.position.set(p.x, p.y + 0.02, p.z);
+    highlights.group.add(frame);
+  }
+
+  // 2. Player Valid Steps (luminous cyan!)
+  if (!shovePreview) {
+    for (const s of getValidSteps(run)) {
+      const p = gridToWorld(s.x, s.z, s.h);
+      const frame = highlights.makeTileFrame("#38f8ff", 0.22);
+      frame.position.set(p.x, p.y + 0.015, p.z);
+      highlights.group.add(frame);
+    }
+  }
+
+  // 3. Adjacent Unlit Braziers (warm gold interact ring!)
+  for (const br of getValidBraziers(run)) {
+    const p = gridToWorld(br.x, br.z, br.h);
+    const frame = highlights.makeTileFrame("#fde047", 0.32);
+    frame.position.set(p.x, p.y + 0.02, p.z);
+    highlights.group.add(frame);
+  }
+
+  // 4. Adjacent Shoves (gold/amber ring + 3D knockback direction arrow!)
+  for (const sh of getValidShoves(run)) {
+    const h = sh.enemy ? sh.enemy.h : sh.bomb.h;
+    const p = gridToWorld(sh.x, sh.z, h);
+    const col =
+      sh.outcome === "immune" ? "#94a3b8" : sh.outcome === "abyss" ? "#facc15" : "#fb923c";
+    const frame = highlights.makeTileFrame(col, shovePreview ? 0.38 : 0.24);
+    frame.position.set(p.x, p.y + 0.022, p.z);
+    highlights.group.add(frame);
+
+    if (shovePreview || sh.outcome === "abyss" || sh.bomb) {
+      const arrow = highlights.makeKnockbackArrow(col);
+      arrow.position.set(p.x, p.y + 0.65, p.z);
+      arrow.rotation.y = dirToYaw(sh.dx, sh.dz);
+      highlights.group.add(arrow);
+    }
+  }
+
+  // 5. Hooked Gauntlet Grapples (range 2 violet pull arrows!)
+  for (const g of getValidGrapples(run)) {
+    const h = g.enemy ? g.enemy.h : g.bomb.h;
+    const p = gridToWorld(g.x, g.z, h);
+    const frame = highlights.makeTileFrame("#c084fc", 0.28);
+    frame.position.set(p.x, p.y + 0.022, p.z);
+    highlights.group.add(frame);
+    const arrow = highlights.makeKnockbackArrow("#c084fc");
+    arrow.position.set(p.x, p.y + 0.65, p.z);
+    arrow.rotation.y = dirToYaw(g.pullDx, g.pullDz);
+    highlights.group.add(arrow);
+  }
+}
+
+// --- HUD & Screen Management ---
+function updateTitleScreen() {
+  metaEmbersEl.textContent = String(meta.embers);
+  metaBestEl.textContent = meta.stats.bestFloor > 0 ? `F${meta.stats.bestFloor}` : "—";
+  metaWinsEl.textContent = String(meta.stats.wins);
+
+  const saved = loadActiveRun();
+  if (saved && saved.status === "playing") {
+    btnContinue.hidden = false;
+    btnContinue.textContent = `Continue Climb (Floor ${saved.floorNum} · ${saved.chapterName})`;
+  } else {
+    btnContinue.hidden = true;
+  }
 }
 
 function updateHud() {
-  floorEl.textContent = `FLOOR ${state.floor.id}`;
-  const heartSpans = heartsEl.querySelectorAll(".lk-heart");
-  heartSpans.forEach((el, idx) => {
-    el.classList.toggle("lost", idx >= state.player.hp);
-  });
+  if (!run) return;
+  floorEl.textContent = `F${run.floorNum}/${run.totalFloors} · ${run.chapterName}`;
 
-  const left = state.enemies.length;
-  goalEl.textContent =
-    left > 0
-      ? `Claim the Summit Rune · ${left} goblin${left === 1 ? "" : "s"} left`
-      : "All goblins cleared! Claim the Summit Rune ★";
-
-  btnStep.classList.toggle("active", mode === "step");
-  btnShove.classList.toggle("active", mode === "shove");
-  btnUndo.disabled = history.length === 0 || busy || state.status !== "playing";
-}
-
-function showOverlay(won) {
-  if (won) {
-    const perfect = state.enemies.length === 0;
-    const prevBest = store.get("bestTurns", null);
-    if (prevBest === null || state.turns < prevBest) {
-      store.set("bestTurns", state.turns);
-    }
-    const best = store.get("bestTurns", state.turns);
-    ovBadgeEl.className = "lk-badge";
-    ovBadgeEl.textContent = perfect ? "★ Perfect Clear" : "Floor Cleared";
-    ovTitleEl.textContent = state.floor.name;
-    ovSubEl.textContent = `${state.kills} goblin${state.kills === 1 ? "" : "s"} knocked out in ${state.turns} turns (Best: ${best}).`;
-    btnReplay.textContent = "Play Floor 1 Again";
-  } else {
-    ovBadgeEl.className = "lk-badge danger";
-    ovBadgeEl.textContent = "Lantern Extinguished";
-    ovTitleEl.textContent = "Defeated";
-    ovSubEl.textContent =
-      "Rotate the tower to scout ledges and shove goblins before they corner you.";
-    btnReplay.textContent = "Try Again";
+  // Flame-as-Life pips
+  flamesEl.innerHTML = "";
+  for (let i = 0; i < run.player.maxFlame; i++) {
+    const sp = document.createElement("span");
+    sp.className = `lk-flame-pip${i >= run.player.flame ? " dim" : ""}`;
+    sp.textContent = "🔥";
+    flamesEl.appendChild(sp);
   }
-  overlayEl.hidden = false;
+
+  // Objective readout
+  if (run.objectiveComplete) {
+    goalEl.textContent =
+      run.floorNum < run.totalFloors
+        ? "Floor Cleared! Grab any Shrine or Ascend"
+        : "Crown Claimed!";
+  } else if (run.objective === "clear") {
+    goalEl.textContent = `Clear Keep · ${run.enemies.length} foe${run.enemies.length === 1 ? "" : "s"} left`;
+  } else if (run.objective === "braziers") {
+    const litC = run.braziers.filter((b) => b.lit).length;
+    goalEl.textContent = `Light Braziers · ${litC}/${run.braziers.length} lit`;
+  } else if (run.objective === "escape") {
+    goalEl.textContent = "Escape to the Summit Rune (or clear for Embers)";
+  } else if (run.objective === "boss") {
+    const boss = run.enemies.find((e) => ENEMY_TYPES[e.kind].isBoss);
+    goalEl.textContent = boss
+      ? `${ENEMY_TYPES[boss.kind].name} · HP ${boss.hp}/${boss.maxHp}`
+      : "Boss Defeated!";
+  }
+
+  // Ascend button
+  if (run.objectiveComplete && run.status === "playing" && run.floorNum < run.totalFloors) {
+    btnAscend.hidden = false;
+    btnAscend.textContent =
+      run.objective === "boss"
+        ? `Chapter Gate (+1 🔥) → Floor ${run.floorNum + 1}`
+        : `Ascend to Floor ${run.floorNum + 1} →`;
+  } else {
+    btnAscend.hidden = true;
+  }
+
+  // Tactical buttons
+  btnShove.classList.toggle("active", shovePreview);
+
+  const flareReady = canCastFlare(run);
+  btnFlare.classList.toggle("ready", flareReady);
+  btnFlare.disabled = !flareReady || busy;
+  lblFlare.textContent = flareReady
+    ? "FLARE!"
+    : `FLARE ${run.player.flareCharge}/${run.player.flareMaxCharge}`;
+
+  btnRewind.disabled = busy || run.rewindsLeft <= 0 || run.undoStack.length === 0;
+  lblRewind.textContent = `${run.rewindsLeft}`;
+  btnRelics.textContent = `💎 Relics (${run.mutations.length})`;
 }
 
-function resetFloor(resetCamera = false) {
-  state = createInitialState(FLOOR_1);
-  history = [];
-  mode = "step";
+function renderHearthUpgrades() {
+  hearthEmbersEl.textContent = String(meta.embers);
+  hearthListEl.innerHTML = "";
+  for (const upg of KEEP_UPGRADES) {
+    const rank = meta.upgrades[upg.id] ?? 0;
+    const cost = getUpgradeCost(meta, upg.id);
+    const row = document.createElement("div");
+    row.className = "lk-upg-row";
+
+    const info = document.createElement("div");
+    info.className = "lk-upg-info";
+    info.innerHTML = `<div class="lk-upg-name">${upg.icon} ${upg.name}<span class="lk-upg-rank">${rank}/${upg.maxRank}</span></div><div class="lk-upg-desc">${upg.desc}</div>`;
+
+    const btn = document.createElement("button");
+    btn.className = "lk-buy-btn";
+    btn.type = "button";
+    if (cost === null) {
+      btn.textContent = "MAX";
+      btn.disabled = true;
+    } else {
+      btn.textContent = `✨ ${cost}`;
+      btn.disabled = meta.embers < cost;
+      btn.addEventListener("click", () => {
+        ensureAudio();
+        if (buyKeepUpgrade(meta, upg.id)) {
+          saveMeta();
+          sfx.altar();
+          renderHearthUpgrades();
+          updateTitleScreen();
+        }
+      });
+    }
+
+    row.appendChild(info);
+    row.appendChild(btn);
+    hearthListEl.appendChild(row);
+  }
+}
+
+function renderRelicDrawer() {
+  relicListEl.innerHTML = "";
+  if (!run || run.mutations.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "lk-upg-row";
+    empty.innerHTML = `<div class="lk-upg-info"><div class="lk-upg-name">No mutations yet</div><div class="lk-upg-desc">Spin the tower to spot glowing 3D Altars perched on risky ledges.</div></div>`;
+    relicListEl.appendChild(empty);
+    return;
+  }
+  for (const id of run.mutations) {
+    const m = MUTATIONS[id];
+    if (!m) continue;
+    const row = document.createElement("div");
+    row.className = "lk-upg-row";
+    row.innerHTML = `<div class="lk-upg-info"><div class="lk-upg-name">${m.icon} ${m.name}</div><div class="lk-upg-desc">${m.desc}</div></div>`;
+    relicListEl.appendChild(row);
+  }
+}
+
+function openEndScreen(won) {
+  screenMode = "ended";
+  hudEl.hidden = true;
+  dockEl.hidden = true;
+  saveActiveRun(null);
+
+  // Harvest Keep Embers & update lifetime stats
+  meta.embers += run.embersEarned;
+  meta.stats.runs += 1;
+  if (won) meta.stats.wins += 1;
+  meta.stats.bestFloor = Math.max(meta.stats.bestFloor, run.floorNum);
+  meta.stats.totalKills += run.totalKills;
+  meta.stats.cliffKills += run.cliffKills;
+  saveMeta();
+  updateTitleScreen();
+
+  endBadgeEl.className = won ? "lk-badge" : "lk-badge danger";
+  endBadgeEl.textContent = won ? "★ Crown Spire Conquered" : "Lantern Extinguished";
+  endTitleEl.textContent = won ? "Victory!" : `Fell on Floor ${run.floorNum}`;
+  endSubEl.textContent = `${run.totalKills} foes defeated (${run.cliffKills} cliff KOs) · ${run.mutations.length} mutations · ${run.totalTurns} turns`;
+  endEmbersEl.textContent = `+${run.embersEarned} ✨ Keep Embers Harvested`;
+  endEl.hidden = false;
+}
+
+function enterPlayingMode(activeRun) {
+  run = activeRun;
+  screenMode = "playing";
+  shovePreview = false;
   busy = false;
-  for (const fu of fallingUnits) scene.remove(fu.mesh.root);
-  fallingUnits.length = 0;
-  overlayEl.hidden = true;
-  if (resetCamera) camState.targetYaw = DEFAULT_YAW;
-  syncUnitsFromState(true);
-  rebuildHighlights();
-  updateHud();
+  pendingEmberAltar = null;
+  titleEl.hidden = true;
+  hearthEl.hidden = true;
+  endEl.hidden = true;
+  altarModalEl.hidden = true;
+  hudEl.hidden = false;
+  dockEl.hidden = false;
+  camState.targetYaw = DEFAULT_YAW;
+  saveActiveRun(run);
+  rebuildFloorScene();
 }
 
-function undoTurn() {
-  if (busy || !history.length || state.status !== "playing") return;
-  const snap = history.pop();
-  restoreSnapshot(state, snap);
-  mode = "step";
-  sfx.rotate();
-  syncUnitsFromState(true);
-  rebuildHighlights();
-  updateHud();
+function enterTitleMode() {
+  screenMode = "title";
+  hudEl.hidden = true;
+  dockEl.hidden = true;
+  endEl.hidden = true;
+  relicDrawerEl.hidden = true;
+  altarModalEl.hidden = true;
+  titleEl.hidden = false;
+  updateTitleScreen();
+  // Keep a live 3D watchtower slowly rotating in the background behind the title screen!
+  if (!run) {
+    run = createRun("title-preview", meta);
+    rebuildFloorScene();
+  }
 }
 
-// --- Turn Execution ---
+// --- Event Animations & Turn Feedback ---
 function processEvents(events) {
   for (const ev of events) {
     if (ev.type === "player_step") {
@@ -402,15 +782,54 @@ function processEvents(events) {
     } else if (ev.type === "player_shove") {
       knightAnim.shove = { dx: ev.dx, dz: ev.dz, t: 0 };
       sfx.shove();
-      const hitPos = gridToWorld(ev.at.x + ev.dx * 0.5, ev.at.z + ev.dz * 0.5, ev.at.h);
-      hitPos.y += 0.4;
-      spawnBurst(hitPos, "#fde047", 14, 2.8);
+      const hp = gridToWorld(ev.at.x + ev.dx * 0.5, ev.at.z + ev.dz * 0.5, ev.at.h);
+      hp.y += 0.4;
+      spawnBurst(hp, "#fde047", 14, 2.8);
+    } else if (ev.type === "player_grapple") {
+      sfx.shove();
+      const hp = gridToWorld(ev.to.x, ev.to.z, run.player.h);
+      hp.y += 0.45;
+      spawnBurst(hp, "#c084fc", 12, 2.4);
+      showToast("Hooked!");
+    } else if (ev.type === "player_flare") {
+      knightAnim.flareT = 0;
+      sfx.flare();
+      const p = gridToWorld(ev.at.x, ev.at.z, ev.at.h);
+      p.y += 0.45;
+      spawnBurst(p, "#fde047", 24, 3.8);
+      showToast("Lantern Flare!");
+    } else if (ev.type === "brazier_lit") {
+      sfx.brazier();
+      const p = gridToWorld(ev.x, ev.z, ev.h);
+      p.y += 0.65;
+      spawnBurst(p, "#ff9838", 16, 2.6);
+      showToast("Brazier Lit! (+1 🔥)");
+    } else if (ev.type === "brazier_snuffed") {
+      showToast("Hollow Lantern snuffed a Brazier!");
+    } else if (ev.type === "altar_claimed") {
+      sfx.altar();
+      const p = gridToWorld(ev.altar.x, ev.altar.z, ev.altar.h);
+      p.y += 0.55;
+      spawnBurst(p, ev.altar.kind === "ember" ? "#fb923c" : "#38f8ff", 18, 2.8);
+      showToast(`${ev.mutation.icon} Claimed ${ev.mutation.name}!`);
+    } else if (ev.type === "ember_altar_prompt") {
+      pendingEmberAltar = ev;
+    } else if (ev.type === "tile_crumble") {
+      const tv = diorama?.tileVisuals.get(keyOf(ev.x, ev.z));
+      if (tv && !tv.crumbled) {
+        tv.crumbled = true;
+        crumblingTiles.push({ group: tv.group, vy: -0.5 });
+        if (tv.hitMesh) {
+          const idx = diorama.pickables.indexOf(tv.hitMesh);
+          if (idx >= 0) diorama.pickables.splice(idx, 1);
+        }
+      }
     } else if (ev.type === "enemy_fall") {
-      const gm = goblinMeshes.get(ev.id);
-      if (gm) {
-        goblinMeshes.delete(ev.id);
+      const em = enemyMeshes.get(ev.id);
+      if (em) {
+        enemyMeshes.delete(ev.id);
         fallingUnits.push({
-          mesh: gm,
+          mesh: em,
           vel: new THREE.Vector3(ev.dx * 2.8, 2.3, ev.dz * 2.8),
           spin: new THREE.Vector3(ev.dz * 9 + 4, 5, -ev.dx * 9 - 3),
         });
@@ -420,106 +839,154 @@ function processEvents(events) {
       spawnBurst(p, "#facc15", 16, 3.0);
       sfx.fall();
       showToast("Shoved into the abyss!");
-    } else if (ev.type === "enemy_slam_ko") {
+    } else if (ev.type === "bomb_fall") {
+      const bm = bombMeshes.get(ev.id);
+      if (bm) {
+        bombMeshes.delete(ev.id);
+        fallingUnits.push({
+          mesh: { root: bm.root, body: bm.sphere },
+          vel: new THREE.Vector3(ev.dx * 2.8, 2.2, ev.dz * 2.8),
+          spin: new THREE.Vector3(7, 4, 5),
+        });
+      }
+      sfx.fall();
+      showToast("Bomb kicked off the ledge!");
+    } else if (ev.type === "bomb_explode") {
+      sfx.bomb();
+      const p = gridToWorld(ev.at.x, ev.at.z, ev.at.h);
+      p.y += 0.4;
+      spawnBurst(p, "#ff6a1a", 26, 4.0);
+      spawnBurst(p, "#fde047", 14, 3.0);
+    } else if (ev.type === "enemy_resisted") {
+      sfx.hit();
+      showToast("Cinder Golem resists! Stun with Flare or Bomb!");
+    } else if (ev.type === "enemy_stunned") {
+      showToast("Cinder Golem cracked & stunned!");
+    } else if (ev.type === "friendly_fire_ko") {
+      showToast("Friendly Fire KO!");
+    } else if (ev.type === "enemy_damaged" && ev.source === "wall_slam") {
       const p = gridToWorld(ev.at.x, ev.at.z, ev.at.h);
       p.y += 0.45;
-      spawnBurst(p, "#fb7185", 16, 2.8);
-      showToast("Wall slam KO!");
-    } else if (ev.type === "enemy_pushed") {
-      const gm = goblinMeshes.get(ev.id);
-      if (gm) {
-        gm.anim.from.copy(gridToWorld(ev.from.x, ev.from.z, ev.from.h));
-        gm.anim.to.copy(gridToWorld(ev.to.x, ev.to.z, ev.to.h));
-        gm.anim.t = 0;
+      spawnBurst(p, "#fb7185", 12, 2.6);
+      showToast("Wall Slam!");
+    } else if (ev.type === "enemy_damaged" && ev.source === "ledge_drop") {
+      showToast("Tumbled off ledge!");
+    } else if (
+      ev.type === "enemy_pushed" ||
+      ev.type === "enemy_step" ||
+      ev.type === "boss_recover"
+    ) {
+      const em = enemyMeshes.get(ev.id);
+      if (em) {
+        em.anim.from.copy(gridToWorld(ev.from.x, ev.from.z, ev.from.h));
+        em.anim.to.copy(gridToWorld(ev.to.x, ev.to.z, ev.to.h));
+        em.anim.t = 0;
       }
-      showToast("Knocked back!");
-    } else if (ev.type === "enemy_step") {
-      const gm = goblinMeshes.get(ev.id);
-      if (gm) {
-        gm.anim.from.copy(gridToWorld(ev.from.x, ev.from.z, ev.from.h));
-        gm.anim.to.copy(gridToWorld(ev.to.x, ev.to.z, ev.to.h));
-        gm.anim.t = 0;
+    } else if (ev.type === "bomb_pushed") {
+      const bm = bombMeshes.get(ev.id);
+      if (bm) {
+        bm.anim.from.copy(gridToWorld(ev.from.x, ev.from.z, ev.from.h));
+        bm.anim.to.copy(gridToWorld(ev.to.x, ev.to.z, ev.to.h));
+        bm.anim.t = 0;
       }
     } else if (ev.type === "enemy_attack") {
-      const gm = goblinMeshes.get(ev.id);
-      if (gm) gm.anim.attack = { dx: ev.dx, dz: ev.dz, t: 0 };
-      const p = gridToWorld(state.player.x, state.player.z, state.player.h);
-      p.y += 0.45;
-      spawnBurst(p, "#f43f5e", 14, 2.5);
+      const em = enemyMeshes.get(ev.id);
+      if (em) em.anim.attack = { dx: ev.dx, dz: ev.dz, t: 0 };
+    } else if (ev.type === "player_damaged") {
       sfx.hit();
-      showToast("Goblin struck you!");
-    } else if (ev.type === "floor_won") {
-      const p = gridToWorld(state.player.x, state.player.z, state.player.h);
-      p.y += 0.55;
-      spawnBurst(p, "#38f8ff", 24, 3.4);
-      spawnBurst(p, "#facc15", 18, 3.0);
+      const p = gridToWorld(ev.at.x, ev.at.z, ev.at.h);
+      p.y += 0.45;
+      spawnBurst(p, "#f43f5e", 16, 2.6);
+      showToast(`Flame dimmed! (${ev.flame} 🔥 left)`);
+    } else if (ev.type === "flame_restored") {
+      sfx.brazier();
+      showToast("Soul Wick rekindled +1 🔥!");
+    } else if (ev.type === "objective_complete") {
       sfx.win();
-      setTimeout(() => showOverlay(true), 520);
-    } else if (ev.type === "floor_lost") {
-      setTimeout(() => showOverlay(false), 420);
+      if (ev.immediate) {
+        setTimeout(() => {
+          ascendNextFloor(run);
+          saveActiveRun(run);
+          rebuildFloorScene();
+          showToast(`Floor ${run.floorNum}: ${run.floorName}`);
+        }, 420);
+      } else {
+        showToast("Floor Cleared! Tap Ascend →");
+      }
+    } else if (ev.type === "run_victory") {
+      sfx.win();
+      setTimeout(() => openEndScreen(true), 600);
+    } else if (ev.type === "run_lost") {
+      setTimeout(() => openEndScreen(false), 520);
     }
   }
 }
 
-function handleTileTap(tx, tz) {
-  if (busy || state.status !== "playing") return;
-  const shoves = getValidShoves(state);
-  const steps = getValidSteps(state);
-  const shoveMatch = shoves.find((s) => s.x === tx && s.z === tz);
-  const stepMatch = steps.find((s) => s.x === tx && s.z === tz);
-
-  let playerEvents = null;
-  if (shoveMatch) {
-    history.push(cloneSnapshot(state));
-    playerEvents = applyShove(state, tx, tz);
-  } else if (stepMatch && mode === "step") {
-    history.push(cloneSnapshot(state));
-    playerEvents = applyStep(state, tx, tz);
-  } else if (stepMatch && mode === "shove") {
-    // Allow seamless stepping even if user tapped a cyan neighbor
-    mode = "step";
-    history.push(cloneSnapshot(state));
-    playerEvents = applyStep(state, tx, tz);
-  }
-
-  if (!playerEvents) return;
-
-  mode = "step";
+function executeAction(events) {
+  if (!events) return;
+  shovePreview = false;
   busy = true;
-  processEvents(playerEvents);
-  syncUnitsFromState(false);
+  pendingEmberAltar = null;
+  processEvents(events);
+  syncWorldFromRun(false);
+  saveActiveRun(run);
   rebuildHighlights();
   updateHud();
 
-  if (state.status !== "playing") {
-    busy = false;
-    return;
-  }
-
   setTimeout(() => {
-    const enemyEvents = applyEnemyTurn(state);
-    processEvents(enemyEvents);
-    syncUnitsFromState(false);
-    setTimeout(() => {
-      busy = false;
+    busy = false;
+    if (run.status === "playing") {
       rebuildHighlights();
       updateHud();
-    }, 220);
+      if (pendingEmberAltar && run.player.flame > pendingEmberAltar.altar.flameCost) {
+        const { altar, mutation } = pendingEmberAltar;
+        altarTitleEl.textContent = `${mutation.icon} ${mutation.name}`;
+        altarDescEl.textContent = mutation.desc;
+        btnAltarAccept.textContent = `Offer ${altar.flameCost} 🔥 Flame (dims lantern)`;
+        altarModalEl.hidden = false;
+      }
+    }
   }, 240);
 }
 
-// --- Raycasting & One-Thumb Swipe/Tap Input ---
+function handleBoardTap(tx, tz) {
+  if (screenMode !== "playing" || busy || !run || run.status !== "playing") return;
+
+  // 1. Adjacent unlit Brazier
+  if (getValidBraziers(run).some((b) => b.x === tx && b.z === tz)) {
+    executeAction(applyLightBrazier(run, tx, tz));
+    return;
+  }
+
+  // 2. Adjacent Shove (enemy or bomb)
+  if (getValidShoves(run).some((s) => s.x === tx && s.z === tz)) {
+    executeAction(applyShove(run, tx, tz));
+    return;
+  }
+
+  // 3. Range-2 Grapple (if Hooked Gauntlet equipped)
+  if (getValidGrapples(run).some((g) => g.x === tx && g.z === tz)) {
+    executeAction(applyGrapple(run, tx, tz));
+    return;
+  }
+
+  // 4. Step onto adjacent walkable tile
+  if (getValidSteps(run).some((s) => s.x === tx && s.z === tz)) {
+    executeAction(applyStep(run, tx, tz));
+  }
+}
+
+// --- Raycasting & One-Thumb Touch Input ---
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
-const drag = { active: false, id: null, sx: 0, sy: 0, lastX: 0, moved: false };
+const drag = { active: false, id: null, sx: 0, lastX: 0, moved: false };
 
 canvas.addEventListener("pointerdown", (e) => {
-  if (!overlayEl.hidden) return;
+  if (screenMode !== "playing" || !altarModalEl.hidden || !relicDrawerEl.hidden) return;
   ensureAudio();
   drag.active = true;
   drag.id = e.pointerId;
   drag.sx = e.clientX;
-  drag.sy = e.clientY;
   drag.lastX = e.clientX;
   drag.moved = false;
   canvas.setPointerCapture(e.pointerId);
@@ -531,9 +998,7 @@ canvas.addEventListener("pointermove", (e) => {
   const stepDx = e.clientX - drag.lastX;
   drag.lastX = e.clientX;
   if (Math.abs(totalDx) > 12) drag.moved = true;
-  if (drag.moved) {
-    camState.targetYaw -= stepDx * 0.011;
-  }
+  if (drag.moved) camState.targetYaw -= stepDx * 0.011;
 });
 
 function snapCameraQuarter() {
@@ -550,24 +1015,41 @@ canvas.addEventListener("pointerup", (e) => {
     return;
   }
 
-  // Tap: raycast goblin meshes first (so tapping a goblin's head/body always works cleanly), then tile slabs
+  if (!run || !diorama) return;
   const rect = canvas.getBoundingClientRect();
   ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(ndc, camera);
 
-  for (const e of state.enemies) {
-    const gm = goblinMeshes.get(e.id);
-    if (gm && raycaster.intersectObject(gm.body, true).length > 0) {
-      handleTileTap(e.x, e.z);
+  // Priority 1: Visible Enemies (tapping head/body always works cleanly!)
+  for (const en of run.enemies) {
+    const em = enemyMeshes.get(en.id);
+    if (em && em.root.visible && raycaster.intersectObject(em.body, true).length > 0) {
+      handleBoardTap(en.x, en.z);
       return;
     }
   }
-
+  // Priority 2: Visible Live Bombs
+  for (const b of run.bombs) {
+    const bm = bombMeshes.get(b.id);
+    if (bm && bm.root.visible && raycaster.intersectObject(bm.root, true).length > 0) {
+      handleBoardTap(b.x, b.z);
+      return;
+    }
+  }
+  // Priority 3: Braziers
+  for (const br of run.braziers) {
+    const bm = diorama.brazierMeshes.get(br.id);
+    if (bm && raycaster.intersectObject(bm.root, true).length > 0) {
+      handleBoardTap(br.x, br.z);
+      return;
+    }
+  }
+  // Priority 4: Walkable Tile Slabs
   const hits = raycaster.intersectObjects(diorama.pickables, false);
   if (hits.length > 0) {
     const t = hits[0].object.userData.tile;
-    handleTileTap(t.x, t.z);
+    handleBoardTap(t.x, t.z);
   }
 });
 
@@ -575,27 +1057,69 @@ canvas.addEventListener("pointercancel", () => {
   drag.active = false;
 });
 
-// UI Button wiring
-btnStep.addEventListener("click", () => {
+// --- Button Wiring ---
+btnContinue.addEventListener("click", () => {
   ensureAudio();
-  mode = "step";
-  rebuildHighlights();
-  updateHud();
+  const saved = loadActiveRun();
+  if (saved) enterPlayingMode(saved);
+});
+
+btnNewRun.addEventListener("click", () => {
+  ensureAudio();
+  const seed = `climb-${Date.now().toString(36)}`;
+  enterPlayingMode(createRun(seed, meta));
+});
+
+btnOpenHearth.addEventListener("click", () => {
+  ensureAudio();
+  renderHearthUpgrades();
+  hearthEl.hidden = false;
+});
+
+btnCloseHearth.addEventListener("click", () => {
+  hearthEl.hidden = true;
 });
 
 btnShove.addEventListener("click", () => {
   ensureAudio();
-  mode = mode === "shove" ? "step" : "shove";
-  if (mode === "shove" && getValidShoves(state).length === 0) {
-    showToast("Step beside a goblin to shove!");
+  shovePreview = !shovePreview;
+  if (shovePreview && getValidShoves(run).length === 0) {
+    showToast("Step beside a foe or bomb to shove!");
   }
   rebuildHighlights();
   updateHud();
 });
 
-btnUndo.addEventListener("click", () => {
+btnFlare.addEventListener("click", () => {
   ensureAudio();
-  undoTurn();
+  if (canCastFlare(run)) executeAction(applyFlare(run));
+});
+
+btnWait.addEventListener("click", () => {
+  ensureAudio();
+  if (!busy && run?.status === "playing") executeAction(applyWait(run));
+});
+
+btnRewind.addEventListener("click", () => {
+  ensureAudio();
+  if (busy || !run) return;
+  const ev = applyRewind(run);
+  if (ev) {
+    sfx.rotate();
+    saveActiveRun(run);
+    rebuildFloorScene();
+    showToast("Time Wick rewound!");
+  }
+});
+
+btnAscend.addEventListener("click", () => {
+  ensureAudio();
+  if (!run || !run.objectiveComplete) return;
+  ascendNextFloor(run);
+  saveActiveRun(run);
+  sfx.win();
+  rebuildFloorScene();
+  showToast(`Floor ${run.floorNum}: ${run.floorName}`);
 });
 
 btnRotL.addEventListener("click", () => {
@@ -610,14 +1134,54 @@ btnRotR.addEventListener("click", () => {
   sfx.rotate();
 });
 
-btnReset.addEventListener("click", () => {
+btnKeep.addEventListener("click", () => {
   ensureAudio();
-  resetFloor(false);
+  if (run && run.status === "playing") saveActiveRun(run);
+  enterTitleMode();
 });
 
-btnReplay.addEventListener("click", () => {
+btnRelics.addEventListener("click", () => {
   ensureAudio();
-  resetFloor(false);
+  renderRelicDrawer();
+  relicDrawerEl.hidden = false;
+});
+
+btnCloseRelics.addEventListener("click", () => {
+  relicDrawerEl.hidden = true;
+});
+
+btnAltarAccept.addEventListener("click", () => {
+  ensureAudio();
+  altarModalEl.hidden = true;
+  if (pendingEmberAltar) {
+    const ev = claimEmberAltar(run, pendingEmberAltar.altar.id);
+    pendingEmberAltar = null;
+    if (ev) {
+      processEvents(ev);
+      syncWorldFromRun(false);
+      saveActiveRun(run);
+      updateHud();
+    }
+  }
+});
+
+btnAltarDecline.addEventListener("click", () => {
+  altarModalEl.hidden = true;
+  pendingEmberAltar = null;
+});
+
+btnEndHearth.addEventListener("click", () => {
+  ensureAudio();
+  endEl.hidden = true;
+  enterTitleMode();
+  renderHearthUpgrades();
+  hearthEl.hidden = false;
+});
+
+btnEndAgain.addEventListener("click", () => {
+  ensureAudio();
+  const seed = `climb-${Date.now().toString(36)}`;
+  enterPlayingMode(createRun(seed, meta));
 });
 
 btnMute.addEventListener("click", () => {
@@ -626,14 +1190,13 @@ btnMute.addEventListener("click", () => {
   btnMute.textContent = muted ? "🔇 Muted" : "🔊 Sound";
 });
 
-// --- Responsive Resize (handles iOS URL bar collapse cleanly) ---
+// --- Responsive Resize ---
 function handleResize() {
   const w = canvas.clientWidth || window.innerWidth;
   const h = canvas.clientHeight || window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  // Keep entire 5x5x3 diorama framed cleanly between top banner and bottom thumb dock
   camState.dist = camera.aspect < 0.72 ? 11.4 / Math.max(0.45, camera.aspect * 1.15) : 13.0;
 }
 window.addEventListener("resize", handleResize);
@@ -643,14 +1206,19 @@ if (typeof ResizeObserver !== "undefined") {
 handleResize();
 
 // --- Main Animation Loop ---
+const shadowTint = new THREE.Color("#2b325c");
 let lastTime = performance.now();
+
 function animate(now) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
   const t = now / 1000;
 
-  // Smooth spring camera orbit
+  // Camera orbit (gentle showcase spin on Title Screen, spring snap in gameplay!)
+  if (screenMode === "title") {
+    camState.targetYaw += dt * 0.22;
+  }
   camState.yaw += (camState.targetYaw - camState.yaw) * Math.min(1, dt * 10);
   const horiz = Math.cos(camState.elevation) * camState.dist;
   camera.position.set(
@@ -660,94 +1228,148 @@ function animate(now) {
   );
   camera.lookAt(camTarget);
 
-  // Subtle starfield drift
   starfield.rotation.y = t * 0.015;
 
-  // Flickering wall torches + rising embers
-  for (const th of diorama.torches) {
-    const flick =
-      0.86 + Math.sin(t * 14 + th.phase) * 0.08 + Math.sin(t * 27 + th.phase * 1.7) * 0.06;
-    th.light.intensity = 3.2 * flick;
-    th.flameOuter.scale.set(1, flick * 1.08, 1);
-    th.flameInner.scale.set(1, flick * 1.12, 1);
-    th.sprite.scale.setScalar(0.92 * flick);
-    if (Math.random() < dt * 3.8) {
-      spawnEmber(th.worldPos);
-    }
-  }
-
-  // Pulsing carved cyan runes
-  for (const r of diorama.runeMaterials) {
-    const base = r.isSummit ? 2.0 : 1.15;
-    const amp = r.isSummit ? 0.55 : 0.28;
-    r.mat.emissiveIntensity = base + Math.sin(t * 3.2) * amp;
-  }
-
-  // Knight lantern flicker + idle breathing + parabolic hop + shove lunge
-  const kFlick = 0.92 + Math.sin(t * 11.5) * 0.08;
-  knight.lanternLight.intensity = 4.0 * kFlick;
-  knight.lanternGlow.scale.setScalar(0.72 * kFlick);
-  knight.body.position.y = Math.sin(t * 3.2) * 0.025;
-  knight.lanternGroup.rotation.z = Math.sin(t * 2.8) * 0.08;
-
-  if (knightAnim.t < 1) {
-    knightAnim.t = Math.min(1, knightAnim.t + dt * 5.4);
-    const u = knightAnim.t;
-    knight.root.position.lerpVectors(knightAnim.from, knightAnim.to, u);
-    knight.root.position.y += Math.sin(u * Math.PI) * 0.45;
-    const squash = 1 + Math.sin(u * Math.PI) * 0.14;
-    knight.body.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
-  } else {
-    knight.body.scale.set(1, 1, 1);
-  }
-
-  if (knightAnim.shove) {
-    knightAnim.shove.t += dt * 6.5;
-    const s = Math.sin(Math.min(1, knightAnim.shove.t) * Math.PI);
-    const baseP = gridToWorld(state.player.x, state.player.z, state.player.h);
-    knight.root.position.set(
-      baseP.x + knightAnim.shove.dx * s * 0.36,
-      baseP.y,
-      baseP.z + knightAnim.shove.dz * s * 0.36,
-    );
-    knight.shieldGroup.position.z = 0.14 + s * 0.18;
-    if (knightAnim.shove.t >= 1) {
-      knightAnim.shove = null;
-      knight.shieldGroup.position.z = 0.14;
-      knight.root.position.copy(baseP);
-    }
-  }
-
-  // Goblin idle fidgeting, stepping & attack lunges
-  for (const [id, gm] of goblinMeshes.entries()) {
-    gm.body.position.y = Math.sin(t * 4.2 + id * 1.9) * 0.028;
-    if (gm.alertGem.visible) {
-      gm.alertGem.rotation.y = t * 3.5;
-      gm.alertGem.position.y = 0.86 + Math.sin(t * 6.5) * 0.05;
-    }
-    if (gm.anim.t < 1) {
-      gm.anim.t = Math.min(1, gm.anim.t + dt * 5.6);
-      const u = gm.anim.t;
-      gm.root.position.lerpVectors(gm.anim.from, gm.anim.to, u);
-      gm.root.position.y += Math.sin(u * Math.PI) * 0.35;
-    }
-    if (gm.anim.attack) {
-      gm.anim.attack.t += dt * 7.0;
-      const s = Math.sin(Math.min(1, gm.anim.attack.t) * Math.PI);
-      const e = state.enemies.find((x) => x.id === id);
-      if (e) {
-        const bp = gridToWorld(e.x, e.z, e.h);
-        gm.root.position.set(
-          bp.x + gm.anim.attack.dx * s * 0.32,
-          bp.y,
-          bp.z + gm.anim.attack.dz * s * 0.32,
-        );
+  if (run && diorama) {
+    // Smooth True Fog of War per-tile lighting interpolation!
+    const litSet = new Set(run.litKeys);
+    for (const [k, tv] of diorama.tileVisuals.entries()) {
+      const target = screenMode === "title" || litSet.has(k) ? 1.0 : 0.28;
+      tv.litAmount += (target - tv.litAmount) * Math.min(1, dt * 8);
+      for (const entry of tv.tints) {
+        entry.mat.color.copy(shadowTint).lerp(entry.baseColor, tv.litAmount);
+        if (entry.baseEmissive > 0) {
+          entry.mat.emissiveIntensity = entry.baseEmissive * (0.25 + 0.75 * tv.litAmount);
+        }
       }
-      if (gm.anim.attack.t >= 1) gm.anim.attack = null;
+    }
+
+    // Animated Braziers + rising fire embers
+    for (const b of run.braziers) {
+      const bm = diorama.brazierMeshes.get(b.id);
+      if (!bm || !b.lit) continue;
+      const flick = 0.88 + Math.sin(t * 15 + bm.phase) * 0.08 + Math.sin(t * 28 + bm.phase) * 0.05;
+      bm.light.intensity = 4.5 * flick;
+      bm.flameOuter.scale.set(1, flick * 1.1, 1);
+      bm.flameInner.scale.set(1, flick * 1.15, 1);
+      bm.sprite.scale.setScalar(1.45 * flick);
+      if (Math.random() < dt * 4.5) spawnEmber(bm.worldFlamePos);
+    }
+
+    // Floating spinning Physical Altar crystals
+    for (const am of diorama.altarMeshes.values()) {
+      if (!am.root.visible) continue;
+      am.crystal.rotation.y = t * 1.8;
+      am.crystal.position.y = 0.56 + Math.sin(t * 3.2) * 0.06;
+    }
+
+    // Knight dynamic Flame-scaled lantern light & animations
+    const visionR = getLanternVisionRadius(run);
+    const kFlick = 0.92 + Math.sin(t * 11.5) * 0.08;
+    const flareBoost = run.flareLitTurns > 0 ? 2.4 : 1.0;
+    knight.lanternLight.intensity = (2.2 + run.player.flame * 0.85) * kFlick * flareBoost;
+    knight.lanternLight.distance = (3.4 + visionR * 1.45) * (run.flareLitTurns > 0 ? 2.1 : 1.0);
+    knight.lanternGlow.scale.setScalar((0.55 + run.player.flame * 0.08) * kFlick);
+    knight.body.position.y = Math.sin(t * 3.2) * 0.025;
+    knight.lanternGroup.rotation.z = Math.sin(t * 2.8) * 0.08;
+
+    // Expanding Radial Flare 3D Shockwave Ring!
+    if (knightAnim.flareT < 1) {
+      knightAnim.flareT = Math.min(1, knightAnim.flareT + dt * 2.6);
+      knight.flareRing.visible = true;
+      const sc = 0.6 + knightAnim.flareT * 5.8;
+      knight.flareRing.scale.setScalar(sc);
+      knight.flareRing.material.opacity = (1 - knightAnim.flareT) * 0.9;
+    } else {
+      knight.flareRing.visible = false;
+    }
+
+    if (knightAnim.t < 1) {
+      knightAnim.t = Math.min(1, knightAnim.t + dt * 5.4);
+      const u = knightAnim.t;
+      knight.root.position.lerpVectors(knightAnim.from, knightAnim.to, u);
+      knight.root.position.y += Math.sin(u * Math.PI) * 0.45;
+      const squash = 1 + Math.sin(u * Math.PI) * 0.14;
+      knight.body.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
+    } else {
+      knight.body.scale.set(1, 1, 1);
+    }
+
+    if (knightAnim.shove) {
+      knightAnim.shove.t += dt * 6.5;
+      const s = Math.sin(Math.min(1, knightAnim.shove.t) * Math.PI);
+      const bp = gridToWorld(run.player.x, run.player.z, run.player.h);
+      knight.root.position.set(
+        bp.x + knightAnim.shove.dx * s * 0.36,
+        bp.y,
+        bp.z + knightAnim.shove.dz * s * 0.36,
+      );
+      knight.shieldGroup.position.z = 0.14 + s * 0.18;
+      if (knightAnim.shove.t >= 1) {
+        knightAnim.shove = null;
+        knight.shieldGroup.position.z = 0.14;
+        knight.root.position.copy(bp);
+      }
+    }
+
+    // Enemy & Boss animations
+    for (const [id, em] of enemyMeshes.entries()) {
+      em.body.position.y = Math.sin(t * 4.2 + id * 1.9) * 0.028;
+      if (em.alertGem.visible) {
+        em.alertGem.rotation.y = t * 3.8;
+        em.alertGem.position.y = (em.isBoss ? 1.25 : 0.88) + Math.sin(t * 6.5) * 0.05;
+      }
+      if (em.stunHalo.visible) {
+        em.stunHalo.rotation.z = t * 4.0;
+      }
+      if (em.anim.t < 1) {
+        em.anim.t = Math.min(1, em.anim.t + dt * 5.6);
+        const u = em.anim.t;
+        em.root.position.lerpVectors(em.anim.from, em.anim.to, u);
+        em.root.position.y += Math.sin(u * Math.PI) * 0.35;
+      }
+      if (em.anim.attack) {
+        em.anim.attack.t += dt * 7.0;
+        const s = Math.sin(Math.min(1, em.anim.attack.t) * Math.PI);
+        const e = run.enemies.find((x) => x.id === id);
+        if (e) {
+          const bp = gridToWorld(e.x, e.z, e.h);
+          em.root.position.set(
+            bp.x + em.anim.attack.dx * s * 0.32,
+            bp.y,
+            bp.z + em.anim.attack.dz * s * 0.32,
+          );
+        }
+        if (em.anim.attack.t >= 1) em.anim.attack = null;
+      }
+    }
+
+    // Live Bombs pulse!
+    for (const [id, bm] of bombMeshes.entries()) {
+      const pulse = 1 + Math.sin(t * 14 + id) * 0.08;
+      bm.sphere.scale.setScalar(pulse);
+      bm.spark.scale.setScalar(0.65 * pulse);
+      if (bm.anim.t < 1) {
+        bm.anim.t = Math.min(1, bm.anim.t + dt * 6.0);
+        bm.root.position.lerpVectors(bm.anim.from, bm.anim.to, bm.anim.t);
+        bm.root.position.y += Math.sin(bm.anim.t * Math.PI) * 0.32;
+      }
     }
   }
 
-  // Falling goblins tumbling into the abyss
+  // Crumbling Cracked Stone drops into abyss
+  for (let i = crumblingTiles.length - 1; i >= 0; i--) {
+    const ct = crumblingTiles[i];
+    ct.vy -= 14 * dt;
+    ct.group.position.y += ct.vy * dt;
+    ct.group.rotation.x += dt * 0.7;
+    if (ct.group.position.y < -10) {
+      ct.group.visible = false;
+      crumblingTiles.splice(i, 1);
+    }
+  }
+
+  // Falling units tumbling into abyss
   for (let i = fallingUnits.length - 1; i >= 0; i--) {
     const fu = fallingUnits[i];
     fu.mesh.root.position.addScaledVector(fu.vel, dt);
@@ -761,7 +1383,7 @@ function animate(now) {
     }
   }
 
-  // Particles (embers & bursts)
+  // Particles
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
     p.mesh.position.addScaledVector(p.vel, dt);
@@ -778,6 +1400,6 @@ function animate(now) {
   renderer.render(scene, camera);
 }
 
-// Boot
-resetFloor(true);
+// Boot into Keep Hearth Title Screen
+enterTitleMode();
 requestAnimationFrame(animate);

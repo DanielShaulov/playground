@@ -18,42 +18,52 @@
     <title>Lantern Keep</title>
   </head>
   <body>
-    <main class="lk-app">
+    <main class="lk-app" id="lk-app">
       <canvas id="lk-canvas" class="lk-canvas"></canvas>
 
-      <header class="lk-top">
+      <!-- Top-Center Minimal HUD (nothing in top corners) -->
+      <header class="lk-top" id="lk-hud" hidden>
         <div class="lk-banner">
           <div class="lk-floor-row">
-            <span id="lk-floor" class="lk-floor-title">FLOOR 1</span>
-            <div id="lk-hearts" class="lk-hearts" aria-label="Health">
-              <span class="lk-heart">❤️</span>
-              <span class="lk-heart">❤️</span>
-              <span class="lk-heart">❤️</span>
-            </div>
+            <span id="lk-floor" class="lk-floor-title">F1 · WATCHTOWER</span>
+            <div id="lk-flames" class="lk-flames" aria-label="Lantern Flame"></div>
           </div>
-          <div id="lk-goal" class="lk-goal">Claim the Summit Rune · 3 goblins left</div>
+          <div id="lk-goal" class="lk-goal">Clear all foes · 3 left</div>
         </div>
+        <button id="btn-ascend" class="lk-ascend-btn" type="button" hidden>
+          Ascend to Floor 2 →
+        </button>
         <div id="lk-toast" class="lk-toast" role="status" aria-live="polite"></div>
       </header>
 
-      <section class="lk-bottom">
+      <!-- Bottom One-Thumb Tactical Dock -->
+      <section class="lk-bottom" id="lk-dock" hidden>
         <div class="lk-actions">
-          <button id="btn-step" class="lk-action-btn lk-btn-step active" type="button">
-            <span class="ico">🥾</span>
-            <span>STEP</span>
-          </button>
           <button id="btn-shove" class="lk-action-btn lk-btn-shove" type="button">
             <span class="ico">🛡️</span>
             <span>SHOVE</span>
           </button>
+          <button id="btn-flare" class="lk-action-btn lk-btn-flare" type="button">
+            <span class="ico">☀️</span>
+            <span id="lbl-flare">FLARE</span>
+          </button>
           <button
-            id="btn-undo"
+            id="btn-wait"
             class="lk-action-btn lk-btn-util"
             type="button"
-            aria-label="Undo last turn"
+            aria-label="Wait a turn"
+          >
+            <span class="ico">⏳</span>
+            <span>WAIT</span>
+          </button>
+          <button
+            id="btn-rewind"
+            class="lk-action-btn lk-btn-util"
+            type="button"
+            aria-label="Rewind turn"
           >
             <span class="ico">↩</span>
-            <span>UNDO</span>
+            <span id="lbl-rewind">1</span>
           </button>
         </div>
 
@@ -68,18 +78,100 @@
         </div>
 
         <div class="lk-meta-row">
-          <a class="lk-meta-btn" href="../../">‹ Games</a>
-          <button id="btn-reset" class="lk-meta-btn" type="button">↺ Reset</button>
+          <button id="btn-keep" class="lk-meta-btn" type="button">‹ Keep</button>
+          <button id="btn-relics" class="lk-meta-btn" type="button">💎 Relics (0)</button>
           <button id="btn-mute" class="lk-meta-btn" type="button">🔊 Sound</button>
         </div>
       </section>
 
-      <div id="lk-overlay" class="lk-overlay" hidden>
+      <!-- Keep Hearth Title & Permanent Meta-Progression Screen -->
+      <div id="lk-title" class="lk-screen">
+        <div class="lk-title-card">
+          <div class="lk-crest">🏮</div>
+          <h1 class="lk-brand">LANTERN KEEP</h1>
+          <p class="lk-tagline">
+            Spin the 3D tower. Shove foes into the abyss. Keep your lantern burning across 12
+            floors.
+          </p>
+
+          <div class="lk-wallet">
+            <span>✨ <b id="meta-embers">0</b> Keep Embers</span>
+            <span class="sep">·</span>
+            <span>Best: <b id="meta-best">F0</b></span>
+            <span class="sep">·</span>
+            <span>Wins: <b id="meta-wins">0</b></span>
+          </div>
+
+          <div class="lk-title-btns">
+            <button id="btn-continue" class="lk-card-btn lk-btn-gold" type="button" hidden>
+              Continue Climb (Floor 1)
+            </button>
+            <button id="btn-new-run" class="lk-card-btn" type="button">New Climb</button>
+            <button id="btn-open-hearth" class="lk-card-btn secondary" type="button">
+              🔥 Keep Hearth Upgrades
+            </button>
+            <a class="lk-back-link" href="../../">‹ Back to Games</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Keep Hearth Upgrades Drawer -->
+      <div id="lk-hearth" class="lk-overlay" hidden>
+        <div class="lk-sheet">
+          <div class="lk-sheet-head">
+            <div>
+              <h2>🔥 Keep Hearth</h2>
+              <p class="lk-sheet-sub">Permanent upgrades carried into every climb</p>
+            </div>
+            <div class="lk-ember-pill">✨ <span id="hearth-embers">0</span></div>
+          </div>
+          <div id="hearth-list" class="lk-upgrade-list"></div>
+          <button id="btn-close-hearth" class="lk-card-btn secondary" type="button">Done</button>
+        </div>
+      </div>
+
+      <!-- Relics / Equipped Mutations Drawer -->
+      <div id="lk-relic-drawer" class="lk-overlay" hidden>
+        <div class="lk-sheet">
+          <div class="lk-sheet-head">
+            <div>
+              <h2>💎 Claimed Mutations</h2>
+              <p class="lk-sheet-sub" id="relic-sub">
+                Found on physical 3D Altars across the tower
+              </p>
+            </div>
+          </div>
+          <div id="relic-list" class="lk-upgrade-list"></div>
+          <button id="btn-close-relics" class="lk-card-btn secondary" type="button">Close</button>
+        </div>
+      </div>
+
+      <!-- Ember Altar Confirmation Prompt -->
+      <div id="lk-altar-modal" class="lk-overlay" hidden>
         <div class="lk-card">
-          <div id="ov-badge" class="lk-badge">Floor Cleared</div>
-          <h2 id="ov-title">Watchtower Cutaway</h2>
-          <p id="ov-sub"></p>
-          <button id="btn-replay" class="lk-card-btn" type="button">Play Again</button>
+          <div class="lk-badge ember">Ember Altar</div>
+          <h2 id="altar-title">Hooked Gauntlet</h2>
+          <p id="altar-desc"></p>
+          <button id="btn-altar-accept" class="lk-card-btn lk-btn-ember" type="button">
+            Offer 1 🔥 Flame
+          </button>
+          <button id="btn-altar-decline" class="lk-card-btn secondary" type="button">
+            Leave It
+          </button>
+        </div>
+      </div>
+
+      <!-- Run End (Victory / Lantern Extinguished) Overlay -->
+      <div id="lk-end" class="lk-overlay" hidden>
+        <div class="lk-card">
+          <div id="end-badge" class="lk-badge">Lantern Extinguished</div>
+          <h2 id="end-title">Floor 4</h2>
+          <p id="end-sub"></p>
+          <div id="end-embers" class="lk-ember-reward">+42 Keep Embers</div>
+          <button id="btn-end-hearth" class="lk-card-btn lk-btn-gold" type="button">
+            🔥 Spend Embers in Keep Hearth
+          </button>
+          <button id="btn-end-again" class="lk-card-btn" type="button">New Climb</button>
         </div>
       </div>
     </main>
