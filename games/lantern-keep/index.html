@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#121436" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <link rel="manifest" href="../../manifest.webmanifest" />
+    <link rel="icon" href="../../icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="../../icon-180.png" />
+    <link rel="stylesheet" href="../../shared/style.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <title>Lantern Keep</title>
+  </head>
+  <body>
+    <main class="lk-app">
+      <canvas id="lk-canvas" class="lk-canvas"></canvas>
+
+      <header class="lk-top">
+        <div class="lk-banner">
+          <div class="lk-floor-row">
+            <span id="lk-floor" class="lk-floor-title">FLOOR 1</span>
+            <div id="lk-hearts" class="lk-hearts" aria-label="Health">
+              <span class="lk-heart">❤️</span>
+              <span class="lk-heart">❤️</span>
+              <span class="lk-heart">❤️</span>
+            </div>
+          </div>
+          <div id="lk-goal" class="lk-goal">Claim the Summit Rune · 3 goblins left</div>
+        </div>
+        <div id="lk-toast" class="lk-toast" role="status" aria-live="polite"></div>
+      </header>
+
+      <section class="lk-bottom">
+        <div class="lk-actions">
+          <button id="btn-step" class="lk-action-btn lk-btn-step active" type="button">
+            <span class="ico">🥾</span>
+            <span>STEP</span>
+          </button>
+          <button id="btn-shove" class="lk-action-btn lk-btn-shove" type="button">
+            <span class="ico">🛡️</span>
+            <span>SHOVE</span>
+          </button>
+          <button
+            id="btn-undo"
+            class="lk-action-btn lk-btn-util"
+            type="button"
+            aria-label="Undo last turn"
+          >
+            <span class="ico">↩</span>
+            <span>UNDO</span>
+          </button>
+        </div>
+
+        <div class="lk-rotate-row">
+          <button id="btn-rot-l" class="lk-pill-btn" type="button" aria-label="Rotate left">
+            ⟲
+          </button>
+          <div class="lk-rotate-hint">‹ Swipe to Rotate Tower ›</div>
+          <button id="btn-rot-r" class="lk-pill-btn" type="button" aria-label="Rotate right">
+            ⟳
+          </button>
+        </div>
+
+        <div class="lk-meta-row">
+          <a class="lk-meta-btn" href="../../">‹ Games</a>
+          <button id="btn-reset" class="lk-meta-btn" type="button">↺ Reset</button>
+          <button id="btn-mute" class="lk-meta-btn" type="button">🔊 Sound</button>
+        </div>
+      </section>
+
+      <div id="lk-overlay" class="lk-overlay" hidden>
+        <div class="lk-card">
+          <div id="ov-badge" class="lk-badge">Floor Cleared</div>
+          <h2 id="ov-title">Watchtower Cutaway</h2>
+          <p id="ov-sub"></p>
+          <button id="btn-replay" class="lk-card-btn" type="button">Play Again</button>
+        </div>
+      </div>
+    </main>
+
+    <script type="module" src="./game.js"></script>
+  </body>
+</html>
