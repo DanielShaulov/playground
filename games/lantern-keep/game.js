@@ -52,6 +52,9 @@ const floorEl = document.getElementById("lk-floor");
 const flamesEl = document.getElementById("lk-flames");
 const goalEl = document.getElementById("lk-goal");
 const btnAscend = document.getElementById("btn-ascend");
+const coachEl = document.getElementById("lk-coach");
+const coachTextEl = document.getElementById("lk-coach-text");
+const btnCoachSkip = document.getElementById("btn-coach-skip");
 const toastEl = document.getElementById("lk-toast");
 
 const btnShove = document.getElementById("btn-shove");
@@ -64,6 +67,7 @@ const btnRotL = document.getElementById("btn-rot-l");
 const btnRotR = document.getElementById("btn-rot-r");
 const btnKeep = document.getElementById("btn-keep");
 const btnRelics = document.getElementById("btn-relics");
+const btnGuide = document.getElementById("btn-guide");
 const btnMute = document.getElementById("btn-mute");
 
 const titleEl = document.getElementById("lk-title");
@@ -73,6 +77,7 @@ const metaWinsEl = document.getElementById("meta-wins");
 const btnContinue = document.getElementById("btn-continue");
 const btnNewRun = document.getElementById("btn-new-run");
 const btnOpenHearth = document.getElementById("btn-open-hearth");
+const btnTitleGuide = document.getElementById("btn-title-guide");
 
 const hearthEl = document.getElementById("lk-hearth");
 const hearthEmbersEl = document.getElementById("hearth-embers");
@@ -82,6 +87,10 @@ const btnCloseHearth = document.getElementById("btn-close-hearth");
 const relicDrawerEl = document.getElementById("lk-relic-drawer");
 const relicListEl = document.getElementById("relic-list");
 const btnCloseRelics = document.getElementById("btn-close-relics");
+
+const guideEl = document.getElementById("lk-guide");
+const btnResetHints = document.getElementById("btn-reset-hints");
+const btnCloseGuide = document.getElementById("btn-close-guide");
 
 const altarModalEl = document.getElementById("lk-altar-modal");
 const altarTitleEl = document.getElementById("altar-title");
@@ -116,7 +125,7 @@ function saveMeta() {
 
 function saveActiveRun(r) {
   if (!r || r.status !== "playing") {
-    store.remove("activeRun");
+    store.clear("activeRun");
     return;
   }
   store.set("activeRun", serializeRun(r));
@@ -127,10 +136,24 @@ function loadActiveRun() {
   return raw ? deserializeRun(raw) : null;
 }
 
+// --- In-Game Tutorial Coach State ---
+let tutorialDone = Boolean(store.get("tutorialDone", false));
+const tutSeen = {
+  moved: false,
+  shoved: false,
+  flared: false,
+  brazier: false,
+  altar: false,
+};
+
 // --- Web Audio Synth ---
 let audioCtx = null;
 let muted = Boolean(store.get("muted", false));
-btnMute.textContent = muted ? "🔇 Muted" : "🔊 Sound";
+function syncMuteButton() {
+  btnMute.textContent = muted ? "🔇" : "🔊";
+  btnMute.setAttribute("aria-label", muted ? "Unmute sound" : "Mute sound");
+}
+syncMuteButton();
 
 function ensureAudio() {
   if (muted) return null;
@@ -653,7 +676,56 @@ function updateHud() {
 
   btnRewind.disabled = busy || run.rewindsLeft <= 0 || run.undoStack.length === 0;
   lblRewind.textContent = `${run.rewindsLeft}`;
-  btnRelics.textContent = `💎 Relics (${run.mutations.length})`;
+  btnRelics.textContent = `💎 ${run.mutations.length}`;
+  updateTutorialCoach();
+}
+
+function isPlayerInDanger(r) {
+  const px = r.player.x;
+  const pz = r.player.z;
+  for (const e of r.enemies) {
+    if (!e.intent || e.stunTurns > 0) continue;
+    const it = e.intent;
+    if (it.target && it.target.x === px && it.target.z === pz) return true;
+    if (it.targets?.some((c) => c.x === px && c.z === pz)) return true;
+    if (it.path?.some((c) => c.x === px && c.z === pz)) return true;
+  }
+  for (const b of r.bombs) {
+    if (Math.abs(b.x - px) + Math.abs(b.z - pz) <= 1) return true;
+  }
+  return false;
+}
+
+function updateTutorialCoach() {
+  if (!run || screenMode !== "playing" || run.status !== "playing" || tutorialDone) {
+    coachEl.hidden = true;
+    return;
+  }
+
+  let msg = "";
+  if (run.objectiveComplete) {
+    msg = "✨ Floor cleared! Grab any glowing Altar crystal or tap Ascend → above.";
+  } else if (isPlayerInDanger(run)) {
+    msg =
+      "⚠️ Red tile = foe strikes next turn! Tap a cyan tile to sidestep, or tap the foe to SHOVE them.";
+  } else if (getValidBraziers(run).length > 0 && !tutSeen.brazier) {
+    msg = "🔥 Tap the adjacent Brazier to light it — restores +1 🔥 Flame & widens your vision!";
+  } else if (getValidShoves(run).length > 0 && !tutSeen.shoved) {
+    msg = "🛡️ Tap the adjacent foe to SHOVE them off cliffs (instant KO!) or into walls.";
+  } else if (run.totalTurns === 0 && run.floorNum === 1 && !tutSeen.moved) {
+    msg = "👆 Tap a glowing cyan tile to STEP — swipe left/right anywhere to spin the 3D tower.";
+  } else if (canCastFlare(run) && !tutSeen.flared && run.totalTurns >= 1) {
+    msg = "☀️ Tap FLARE below to light the whole tower, ignite nearby Braziers & push foes back!";
+  } else if (run.objective === "braziers") {
+    msg = "🔥 Floor 2 Goal: Light every Brazier! Tap ↩ Rewind if a move goes wrong.";
+  } else if (run.altars?.some((a) => !a.claimed) && !tutSeen.altar) {
+    msg = "💎 Flame is HP & vision! Step onto glowing 3D Altar crystals for run-long mutations.";
+  } else {
+    msg = "🏮 Lure foes near cliffs to SHOVE them off, or tap ↩ to rewind 1 turn per floor.";
+  }
+
+  coachTextEl.textContent = msg;
+  coachEl.hidden = false;
 }
 
 function renderHearthUpgrades() {
@@ -715,9 +787,16 @@ function renderRelicDrawer() {
 }
 
 function openEndScreen(won) {
+  if (screenMode === "ended") return;
   screenMode = "ended";
+  busy = false;
+  pendingEmberAltar = null;
   hudEl.hidden = true;
   dockEl.hidden = true;
+  coachEl.hidden = true;
+  altarModalEl.hidden = true;
+  relicDrawerEl.hidden = true;
+  guideEl.hidden = true;
   saveActiveRun(null);
 
   // Harvest Keep Embers & update lifetime stats
@@ -748,6 +827,8 @@ function enterPlayingMode(activeRun) {
   hearthEl.hidden = true;
   endEl.hidden = true;
   altarModalEl.hidden = true;
+  relicDrawerEl.hidden = true;
+  guideEl.hidden = true;
   hudEl.hidden = false;
   dockEl.hidden = false;
   camState.targetYaw = DEFAULT_YAW;
@@ -759,9 +840,11 @@ function enterTitleMode() {
   screenMode = "title";
   hudEl.hidden = true;
   dockEl.hidden = true;
+  coachEl.hidden = true;
   endEl.hidden = true;
   relicDrawerEl.hidden = true;
   altarModalEl.hidden = true;
+  guideEl.hidden = true;
   titleEl.hidden = false;
   updateTitleScreen();
   // Keep a live 3D watchtower slowly rotating in the background behind the title screen!
@@ -775,23 +858,27 @@ function enterTitleMode() {
 function processEvents(events) {
   for (const ev of events) {
     if (ev.type === "player_step") {
+      tutSeen.moved = true;
       knightAnim.from.copy(gridToWorld(ev.from.x, ev.from.z, ev.from.h));
       knightAnim.to.copy(gridToWorld(ev.to.x, ev.to.z, ev.to.h));
       knightAnim.t = 0;
       sfx.step();
     } else if (ev.type === "player_shove") {
+      tutSeen.shoved = true;
       knightAnim.shove = { dx: ev.dx, dz: ev.dz, t: 0 };
       sfx.shove();
       const hp = gridToWorld(ev.at.x + ev.dx * 0.5, ev.at.z + ev.dz * 0.5, ev.at.h);
       hp.y += 0.4;
       spawnBurst(hp, "#fde047", 14, 2.8);
     } else if (ev.type === "player_grapple") {
+      tutSeen.shoved = true;
       sfx.shove();
       const hp = gridToWorld(ev.to.x, ev.to.z, run.player.h);
       hp.y += 0.45;
       spawnBurst(hp, "#c084fc", 12, 2.4);
       showToast("Hooked!");
     } else if (ev.type === "player_flare") {
+      tutSeen.flared = true;
       knightAnim.flareT = 0;
       sfx.flare();
       const p = gridToWorld(ev.at.x, ev.at.z, ev.at.h);
@@ -799,6 +886,7 @@ function processEvents(events) {
       spawnBurst(p, "#fde047", 24, 3.8);
       showToast("Lantern Flare!");
     } else if (ev.type === "brazier_lit") {
+      tutSeen.brazier = true;
       sfx.brazier();
       const p = gridToWorld(ev.x, ev.z, ev.h);
       p.y += 0.65;
@@ -807,6 +895,7 @@ function processEvents(events) {
     } else if (ev.type === "brazier_snuffed") {
       showToast("Hollow Lantern snuffed a Brazier!");
     } else if (ev.type === "altar_claimed") {
+      tutSeen.altar = true;
       sfx.altar();
       const p = gridToWorld(ev.altar.x, ev.altar.z, ev.altar.h);
       p.y += 0.55;
@@ -906,6 +995,10 @@ function processEvents(events) {
       if (ev.immediate) {
         setTimeout(() => {
           ascendNextFloor(run);
+          if (run.floorNum >= 3 && !tutorialDone) {
+            tutorialDone = true;
+            store.set("tutorialDone", true);
+          }
           saveActiveRun(run);
           rebuildFloorScene();
           showToast(`Floor ${run.floorNum}: ${run.floorName}`);
@@ -982,7 +1075,14 @@ const ndc = new THREE.Vector2();
 const drag = { active: false, id: null, sx: 0, lastX: 0, moved: false };
 
 canvas.addEventListener("pointerdown", (e) => {
-  if (screenMode !== "playing" || !altarModalEl.hidden || !relicDrawerEl.hidden) return;
+  if (
+    screenMode !== "playing" ||
+    !altarModalEl.hidden ||
+    !relicDrawerEl.hidden ||
+    !guideEl.hidden
+  ) {
+    return;
+  }
   ensureAudio();
   drag.active = true;
   drag.id = e.pointerId;
@@ -1080,6 +1180,40 @@ btnCloseHearth.addEventListener("click", () => {
   hearthEl.hidden = true;
 });
 
+btnCoachSkip.addEventListener("click", () => {
+  ensureAudio();
+  tutorialDone = true;
+  store.set("tutorialDone", true);
+  coachEl.hidden = true;
+});
+
+function openGuideModal() {
+  ensureAudio();
+  btnResetHints.hidden = !tutorialDone;
+  guideEl.hidden = false;
+}
+
+btnGuide.addEventListener("click", openGuideModal);
+btnTitleGuide.addEventListener("click", openGuideModal);
+
+btnCloseGuide.addEventListener("click", () => {
+  guideEl.hidden = true;
+});
+
+btnResetHints.addEventListener("click", () => {
+  ensureAudio();
+  tutorialDone = false;
+  store.set("tutorialDone", false);
+  tutSeen.moved = false;
+  tutSeen.shoved = false;
+  tutSeen.flared = false;
+  tutSeen.brazier = false;
+  tutSeen.altar = false;
+  guideEl.hidden = true;
+  updateTutorialCoach();
+  showToast("In-game hints enabled!");
+});
+
 btnShove.addEventListener("click", () => {
   ensureAudio();
   shovePreview = !shovePreview;
@@ -1116,6 +1250,10 @@ btnAscend.addEventListener("click", () => {
   ensureAudio();
   if (!run || !run.objectiveComplete) return;
   ascendNextFloor(run);
+  if (run.floorNum >= 3 && !tutorialDone) {
+    tutorialDone = true;
+    store.set("tutorialDone", true);
+  }
   saveActiveRun(run);
   sfx.win();
   rebuildFloorScene();
@@ -1187,7 +1325,7 @@ btnEndAgain.addEventListener("click", () => {
 btnMute.addEventListener("click", () => {
   muted = !muted;
   store.set("muted", muted);
-  btnMute.textContent = muted ? "🔇 Muted" : "🔊 Sound";
+  syncMuteButton();
 });
 
 // --- Responsive Resize ---

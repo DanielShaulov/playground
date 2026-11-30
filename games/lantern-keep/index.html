@@ -33,6 +33,17 @@
         <button id="btn-ascend" class="lk-ascend-btn" type="button" hidden>
           Ascend to Floor 2 →
         </button>
+        <div id="lk-coach" class="lk-coach" role="status" aria-live="polite" hidden>
+          <span id="lk-coach-text" class="lk-coach-text"></span>
+          <button
+            id="btn-coach-skip"
+            class="lk-coach-skip"
+            type="button"
+            aria-label="Hide tutorial hints"
+          >
+            ✕
+          </button>
+        </div>
         <div id="lk-toast" class="lk-toast" role="status" aria-live="polite"></div>
       </header>
 
@@ -79,8 +90,11 @@
 
         <div class="lk-meta-row">
           <button id="btn-keep" class="lk-meta-btn" type="button">‹ Keep</button>
-          <button id="btn-relics" class="lk-meta-btn" type="button">💎 Relics (0)</button>
-          <button id="btn-mute" class="lk-meta-btn" type="button">🔊 Sound</button>
+          <button id="btn-relics" class="lk-meta-btn" type="button">💎 0</button>
+          <button id="btn-guide" class="lk-meta-btn" type="button">📖 Guide</button>
+          <button id="btn-mute" class="lk-meta-btn" type="button" aria-label="Toggle sound">
+            🔊
+          </button>
         </div>
       </section>
 
@@ -109,6 +123,9 @@
             <button id="btn-new-run" class="lk-card-btn" type="button">New Climb</button>
             <button id="btn-open-hearth" class="lk-card-btn secondary" type="button">
               🔥 Keep Hearth Upgrades
+            </button>
+            <button id="btn-title-guide" class="lk-card-btn secondary" type="button">
+              📖 How to Play
             </button>
             <a class="lk-back-link" href="../../">‹ Back to Games</a>
           </div>
@@ -143,6 +160,78 @@
           </div>
           <div id="relic-list" class="lk-upgrade-list"></div>
           <button id="btn-close-relics" class="lk-card-btn secondary" type="button">Close</button>
+        </div>
+      </div>
+
+      <!-- How to Play Quick Guide Drawer -->
+      <div id="lk-guide" class="lk-overlay" hidden>
+        <div class="lk-sheet">
+          <div class="lk-sheet-head">
+            <div>
+              <h2>📖 How to Play</h2>
+              <p class="lk-sheet-sub">One-thumb 3D tactical roguelite</p>
+            </div>
+          </div>
+          <div class="lk-upgrade-list">
+            <div class="lk-upg-row">
+              <div class="lk-upg-info">
+                <div class="lk-upg-name">👆 Tap to Step · Swipe to Spin</div>
+                <div class="lk-upg-desc">
+                  Tap glowing cyan tiles to move. Swipe left/right anywhere (or tap ⟲/⟳) to rotate
+                  the 3D tower and inspect ledges.
+                </div>
+              </div>
+            </div>
+            <div class="lk-upg-row">
+              <div class="lk-upg-info">
+                <div class="lk-upg-name">🛡️ Shove &amp; Cliff KOs</div>
+                <div class="lk-upg-desc">
+                  Tap an adjacent foe or bomb to SHOVE them back. Knock foes off ledges for instant
+                  KOs, or slam them into walls and each other.
+                </div>
+              </div>
+            </div>
+            <div class="lk-upg-row">
+              <div class="lk-upg-info">
+                <div class="lk-upg-name">⚠️ Red 1-Turn Telegraphs</div>
+                <div class="lk-upg-desc">
+                  Crimson tiles show where enemies will strike next turn. Sidestep out of danger—or
+                  shove a foe into another foe's attack for Friendly Fire!
+                </div>
+              </div>
+            </div>
+            <div class="lk-upg-row">
+              <div class="lk-upg-info">
+                <div class="lk-upg-name">🔥 Flame = HP &amp; Lantern Vision</div>
+                <div class="lk-upg-desc">
+                  Every hit dims 1 Flame and shrinks your light radius. Tap adjacent unlit Braziers
+                  to ignite them for +1 🔥 and bright vision.
+                </div>
+              </div>
+            </div>
+            <div class="lk-upg-row">
+              <div class="lk-upg-info">
+                <div class="lk-upg-name">☀️ Flare &amp; ↩ Time Wick</div>
+                <div class="lk-upg-desc">
+                  Cast FLARE to reveal the whole tower, ignite adjacent Braziers, and push nearby
+                  foes outward. Tap ↩ to rewind a mistake once per floor.
+                </div>
+              </div>
+            </div>
+            <div class="lk-upg-row">
+              <div class="lk-upg-info">
+                <div class="lk-upg-name">💎 3D Altars &amp; Keep Hearth</div>
+                <div class="lk-upg-desc">
+                  Step onto cyan Lantern Altars for free mutations, or trade 1 🔥 at orange Ember
+                  Altars. Spend harvested Keep Embers ✨ on permanent upgrades.
+                </div>
+              </div>
+            </div>
+          </div>
+          <button id="btn-reset-hints" class="lk-card-btn secondary" type="button">
+            💡 Show In-Game Hints Again
+          </button>
+          <button id="btn-close-guide" class="lk-card-btn" type="button">Got It</button>
         </div>
       </div>
 
