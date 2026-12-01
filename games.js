@@ -62,4 +62,10 @@ export const GAMES = [
     blurb: "Plant a meadow, keep bees, sell the honey they make.",
     icon: "🐝",
   },
+  {
+    id: "lantern-keep",
+    title: "Lantern Keep",
+    blurb: "Spin the 3D tower, shove foes off ledges, keep your lantern burning.",
+    icon: "🏮",
+  },
 ];
