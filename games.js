@@ -68,4 +68,11 @@ export const GAMES = [
     blurb: "Spin the 3D tower, shove foes off ledges, keep your lantern burning.",
     icon: "🏮",
   },
+  {
+    id: "vesper-tide",
+    title: "Vesper Tide",
+    blurb:
+      "One-thumb 3D dark-fantasy odyssey: flooded cathedral, storm ocean, destructible ruins & bosses.",
+    icon: "🔱",
+  },
 ];
