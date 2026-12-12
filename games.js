@@ -33,12 +33,6 @@ export const GAMES = [
     icon: "🧙",
   },
   {
-    id: "checkwiz",
-    title: "Checkwiz",
-    blurb: "Take a piece, keep its move. Fifteen chambers to the Keep.",
-    icon: "♞",
-  },
-  {
     id: "ferment",
     title: "The Brine Nook",
     blurb: "Ferment demo: read the jars, serve the window.",
@@ -72,7 +66,7 @@ export const GAMES = [
     id: "vesper-tide",
     title: "Vesper Tide",
     blurb:
-      "One-thumb 3D dark-fantasy odyssey: flooded cathedral, storm ocean, destructible ruins & bosses.",
+      "Stormy 3D gothic swordplay: shatter flooded cathedrals, cross sea surges, defeat Odran.",
     icon: "🔱",
   },
 ];
