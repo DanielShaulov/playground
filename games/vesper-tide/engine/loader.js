@@ -1,18 +1,17 @@
 import * as THREE from "../vendor/three.module.min.js";
 import { GLTFLoader } from "../vendor/GLTFLoader.js";
+import * as SkeletonUtils from "../vendor/SkeletonUtils.js";
 import { getTextureSet } from "./textures.js";
 
 const MARK = new URL(import.meta.url).search;
 
 export const ASSET_MANIFEST = {
-  // 18 Architectural & Arena GLBs
+  // Architectural & Arena GLBs (including 30-chunk Voronoi pillar_fractured)
   cathedral_arch: "../assets/arch/cathedral_arch.glb",
-  debris_stone_a: "../assets/arch/debris_stone_a.glb",
-  debris_stone_b: "../assets/arch/debris_stone_b.glb",
-  debris_stone_c: "../assets/arch/debris_stone_c.glb",
   flying_buttress: "../assets/arch/flying_buttress.glb",
   grand_stairs: "../assets/arch/grand_stairs.glb",
   pillar_cracked: "../assets/arch/pillar_cracked.glb",
+  pillar_fractured: "../assets/arch/pillar_fractured.glb",
   pillar_intact: "../assets/arch/pillar_intact.glb",
   pillar_stump: "../assets/arch/pillar_stump.glb",
   portcullis_frame: "../assets/arch/portcullis_frame.glb",
@@ -25,7 +24,8 @@ export const ASSET_MANIFEST = {
   viaduct_span: "../assets/arch/viaduct_span.glb",
   weeping_angel: "../assets/arch/weeping_angel.glb",
 
-  // 14 Prop GLBs
+  // Prop GLBs (including 16-chunk barricade_fractured & 12-chunk urn_fractured)
+  barricade_fractured: "../assets/props/barricade_fractured.glb",
   brazier_sanctuary: "../assets/props/brazier_sanctuary.glb",
   brazier_wall: "../assets/props/brazier_wall.glb",
   chandelier_iron: "../assets/props/chandelier_iron.glb",
@@ -38,10 +38,10 @@ export const ASSET_MANIFEST = {
   storm_lantern: "../assets/props/storm_lantern.glb",
   tide_relic: "../assets/props/tide_relic.glb",
   timber_barricade: "../assets/props/timber_barricade.glb",
-  urn_shard: "../assets/props/urn_shard.glb",
+  urn_fractured: "../assets/props/urn_fractured.glb",
   vesper_flask_pickup: "../assets/props/vesper_flask_pickup.glb",
 
-  // 10 Character & Weapon GLBs
+  // Rigged SkinnedMesh Characters + Detailed Weapons
   hero_knight: "../assets/chars/hero_knight.glb",
   hero_greatsword: "../assets/chars/hero_greatsword.glb",
   enemy_sentinel: "../assets/chars/enemy_sentinel.glb",
@@ -55,24 +55,35 @@ export const ASSET_MANIFEST = {
 };
 
 const MAT_OVERRIDES = {
-  stone_gothic: { metalness: 0.02, roughness: 1.0, normalScale: 1.15 },
-  stone_moss: { metalness: 0.01, roughness: 1.0, normalScale: 1.2 },
-  stone_wet: { metalness: 0.06, roughness: 1.0, normalScale: 1.0 },
-  stone_carved: { metalness: 0.03, roughness: 1.0, normalScale: 1.25 },
+  stone_gothic: { metalness: 0.02, roughness: 1.0, normalScale: 1.2 },
+  stone_moss: { metalness: 0.01, roughness: 1.0, normalScale: 1.25 },
+  stone_wet: { metalness: 0.06, roughness: 1.0, normalScale: 1.05 },
+  stone_carved: { metalness: 0.03, roughness: 1.0, normalScale: 1.3 },
   stone_cracked: {
     metalness: 0.04,
     roughness: 1.0,
-    normalScale: 1.35,
+    normalScale: 1.4,
     emissive: 0x60bfff,
     emissiveIntensity: 0.55,
+  },
+  stone_fracture_inner: { metalness: 0.01, roughness: 1.0, normalScale: 1.45 },
+  wood_splinter_inner: { metalness: 0.0, roughness: 1.0, normalScale: 1.2 },
+  bronze_inner: { metalness: 0.86, roughness: 1.0, normalScale: 0.9 },
+  chainmail_dark: { metalness: 0.88, roughness: 1.0, normalScale: 1.15 },
+  sword_rune: {
+    color: 0x3ad4ff,
+    metalness: 0.2,
+    roughness: 0.2,
+    emissive: 0x3ec8ff,
+    emissiveIntensity: 0.15,
   },
   marble_pale: { metalness: 0.03, roughness: 1.0, normalScale: 0.7 },
   basalt_dark: { metalness: 0.06, roughness: 1.0, normalScale: 1.3 },
   iron_forged: { metalness: 0.88, roughness: 1.0, normalScale: 1.05 },
   bronze_gilt: { metalness: 0.9, roughness: 1.0, normalScale: 0.95 },
-  armor_silver: { metalness: 0.92, roughness: 1.0, normalScale: 0.8 },
-  armor_dark: { metalness: 0.84, roughness: 1.0, normalScale: 0.9 },
-  armor_gold: { metalness: 0.94, roughness: 1.0, normalScale: 0.75 },
+  armor_silver: { metalness: 0.92, roughness: 1.0, normalScale: 0.82 },
+  armor_dark: { metalness: 0.84, roughness: 1.0, normalScale: 0.92 },
+  armor_gold: { metalness: 0.94, roughness: 1.0, normalScale: 0.78 },
   cloth_crimson: { metalness: 0.02, roughness: 1.0, normalScale: 0.9 },
   cloth_wraith: {
     metalness: 0.04,
@@ -122,10 +133,10 @@ const MAT_OVERRIDES = {
 
 const upgradedMaterialCache = new Map();
 
-function upgradeMaterial(srcMat, hasVertexColors) {
+function upgradeMaterial(srcMat, hasVertexColors, cloneUnique = false) {
   const matName = srcMat?.name || "stone_gothic";
   const cacheKey = `${matName}:${hasVertexColors ? 1 : 0}`;
-  if (upgradedMaterialCache.has(cacheKey)) {
+  if (!cloneUnique && upgradedMaterialCache.has(cacheKey)) {
     return upgradedMaterialCache.get(cacheKey);
   }
 
@@ -162,7 +173,9 @@ function upgradeMaterial(srcMat, hasVertexColors) {
   }
 
   mat.needsUpdate = true;
-  upgradedMaterialCache.set(cacheKey, mat);
+  if (!cloneUnique) {
+    upgradedMaterialCache.set(cacheKey, mat);
+  }
   return mat;
 }
 
@@ -197,15 +210,20 @@ function upgradeAssetHierarchy(key, root) {
     if (!obj.isMesh) return;
     obj.castShadow = true;
     obj.receiveShadow = true;
+    if (obj.isSkinnedMesh) {
+      // Skinned bounding spheres from bind pose can wrongly frustum-cull during wide lunges
+      obj.frustumCulled = false;
+    }
 
     const hasVertexColors = Boolean(obj.geometry?.attributes?.color);
+    const keepUnique = key === "hero_greatsword" && obj.name.toLowerCase().includes("rune");
     if (Array.isArray(obj.material)) {
-      obj.material = obj.material.map((m) => upgradeMaterial(m, hasVertexColors));
+      obj.material = obj.material.map((m) => upgradeMaterial(m, hasVertexColors, keepUnique));
       if (key === "rose_window") {
         normalizeRoseWindowGlassUVs(obj, obj.material);
       }
     } else {
-      obj.material = upgradeMaterial(obj.material, hasVertexColors);
+      obj.material = upgradeMaterial(obj.material, hasVertexColors, keepUnique);
     }
   });
 }
@@ -215,6 +233,8 @@ export async function loadAllAssets(onProgress = null) {
   const entries = Object.entries(ASSET_MANIFEST);
   const total = entries.length;
   const assets = Object.create(null);
+  const clips = Object.create(null);
+  Object.defineProperty(assets, "__clips", { value: clips, enumerable: false });
 
   let completed = 0;
   let cursor = 0;
@@ -230,6 +250,7 @@ export async function loadAllAssets(onProgress = null) {
       sceneGroup.name = key;
       upgradeAssetHierarchy(key, sceneGroup);
       assets[key] = sceneGroup;
+      clips[key] = gltf.animations || [];
       completed += 1;
       if (onProgress) {
         onProgress(completed / total, key, completed, total);
@@ -252,4 +273,14 @@ export function cloneAsset(assets, key) {
     throw new Error(`cloneAsset: unknown asset key "${key}"`);
   }
   return tpl.clone(true);
+}
+
+export function cloneCharacterBundle(assets, key) {
+  const tpl = assets?.[key];
+  if (!tpl) {
+    throw new Error(`cloneCharacterBundle: unknown asset key "${key}"`);
+  }
+  const group = SkeletonUtils.clone(tpl);
+  const clips = assets?.__clips?.[key] || [];
+  return { group, clips };
 }

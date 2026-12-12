@@ -235,8 +235,8 @@ void main() {
 }
 `;
 
-export function createOceanMesh() {
-  const geo = new THREE.PlaneGeometry(340, 340, 112, 112);
+export function createOceanMesh({ gridSegs = 160 } = {}) {
+  const geo = new THREE.PlaneGeometry(340, 340, gridSegs, gridSegs);
   geo.rotateX(-Math.PI / 2);
 
   const mat = new THREE.ShaderMaterial({

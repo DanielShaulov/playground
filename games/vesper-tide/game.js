@@ -5,7 +5,7 @@
 
 import * as THREE from "./vendor/three.module.min.js";
 import { createStore } from "../../shared/storage.js";
-import { ZONES, BLESSINGS_BY_ID, MEDALS_BY_ID, createDefaultMeta } from "./core/content.js";
+import { ZONES, SWORD_TIERS, createDefaultMeta } from "./core/content.js";
 import {
   BASE_OCEAN_Y,
   FLOOD_WATER_Y_COURTYARD,
@@ -18,14 +18,13 @@ import {
 import {
   createGameState,
   stepSim,
-  applyBlessing,
   respawnAtCheckpoint,
   serializeRun,
   deserializeRun,
-  evalMedals,
+  getSwordSpec,
 } from "./core/sim.js";
-import { loadAllAssets, cloneAsset } from "./engine/loader.js";
-import { getTextureSet, createStormEnvMap } from "./engine/textures.js";
+import { loadAllAssets, cloneAsset, cloneCharacterBundle } from "./engine/loader.js";
+import { initTextures, getTextureSet, createStormEnvMap } from "./engine/textures.js";
 import { createCapeCloth, updateCape } from "./engine/cloth.js";
 import {
   bindCharacterRig,
@@ -33,9 +32,11 @@ import {
   updateCharacterRig,
   getCapePins,
   getBladeSegment,
+  getRigAnimationState,
 } from "./engine/animator.js";
 import { createParticleSystem } from "./engine/particles.js";
-import { createPostFX } from "./engine/postfx.js";
+import { createPhysicsWorld } from "./engine/physics.js";
+import { createPostFX, detectSoftwareWebGL } from "./engine/postfx.js";
 import { createOceanMesh, updateOcean } from "./shaders/ocean.js";
 import { createFloodWaterMesh, addRipple, updateFloodWater } from "./shaders/floodwater.js";
 import {
@@ -75,11 +76,7 @@ const el = {
   stick: document.getElementById("vt-stick"),
   stickKnob: document.getElementById("vt-stick-knob"),
   controls: document.getElementById("vt-controls"),
-  coach: document.getElementById("vt-coach"),
-  coachText: document.getElementById("vt-coach-text"),
-  btnCoachClose: document.getElementById("btn-coach-close"),
   btnMenu: document.getElementById("btn-menu"),
-  blessBadges: document.getElementById("vt-bless-badges"),
   btnFlask: document.getElementById("btn-flask"),
   lblFlask: document.getElementById("lbl-flask"),
   btnCleave: document.getElementById("btn-cleave"),
@@ -93,18 +90,11 @@ const el = {
   btnPhotoFlash: document.getElementById("btn-photo-flash"),
   btnPhotoExit: document.getElementById("btn-photo-exit"),
   title: document.getElementById("vt-title"),
-  metaMedals: document.getElementById("meta-medals"),
   metaWins: document.getElementById("meta-wins"),
   metaBest: document.getElementById("meta-best"),
   btnContinue: document.getElementById("btn-continue"),
   btnNewOdyssey: document.getElementById("btn-new-odyssey"),
-  btnNgPlus: document.getElementById("btn-ng-plus"),
-  lblNgTier: document.getElementById("lbl-ng-tier"),
-  btnBossRush: document.getElementById("btn-boss-rush"),
   btnHowTo: document.getElementById("btn-how-to"),
-  blessingModal: document.getElementById("vt-blessing-modal"),
-  blessingTitle: document.getElementById("vt-blessing-title"),
-  blessingCards: document.getElementById("vt-blessing-cards"),
   pauseModal: document.getElementById("vt-pause-modal"),
   btnPauseClose: document.getElementById("btn-pause-close"),
   btnResume: document.getElementById("btn-resume"),
@@ -122,7 +112,6 @@ const el = {
   endTitle: document.getElementById("vt-end-title"),
   endSub: document.getElementById("vt-end-sub"),
   endStats: document.getElementById("vt-end-stats"),
-  endMedals: document.getElementById("vt-end-medals"),
   btnEndPrimary: document.getElementById("btn-end-primary"),
   btnEndSecondary: document.getElementById("btn-end-secondary"),
 };
@@ -168,12 +157,14 @@ let renderer = null;
 let scene = null;
 let camera = null;
 let postfx = null;
+let physics = null;
 let assets = null;
 let loadedCount = 0;
+let isSoftwareWebGL = false;
 
 const audio = createAudioEngine(!meta.soundEnabled);
 
-let simState = createGameState({ seed: Date.now() & 0xfffffff, mode: "odyssey", ngPlus: 0 });
+let simState = createGameState({ seed: Date.now() & 0xfffffff });
 let screenMode = "loading"; // "loading" | "title" | "playing" | "paused" | "photo" | "end"
 let pauseReturnMode = "title";
 let simTimeVisual = 0;
@@ -184,7 +175,6 @@ const inputQueue = {
   cleave: false,
   flask: false,
   kindle: false,
-  pickBlessingId: null,
 };
 
 const stickState = {
@@ -276,13 +266,16 @@ function effectiveQuality() {
   if (meta.quality === "ultra" || meta.quality === "high" || meta.quality === "perf") {
     return meta.quality;
   }
-  return "high";
+  return isSoftwareWebGL ? "ci" : "ultra";
 }
 
 function applyQualitySetting(q) {
   const mode = q === "auto" ? effectiveQuality() : q;
   if (postfx) postfx.setQuality(mode);
-  if (particles) particles.setQuality(mode);
+  if (particles) {
+    particles.setQuality(mode === "ci" ? "perf" : mode);
+    particles.setPixelRatio(postfx?.getStats?.().dprApplied || 1);
+  }
   const label =
     meta.quality === "auto"
       ? "Auto"
@@ -299,7 +292,7 @@ function updateSoundButton() {
 }
 
 // ---------------------------------------------------------------------------
-// World Building (42 Blender GLBs + Procedural PBR + Instancing)
+// World Building (41 Blender GLBs + Procedural PBR + Instancing)
 // ---------------------------------------------------------------------------
 function makeMatFromSet(setKey, repeatX = 1, repeatY = 1, extra = {}) {
   const ts = getTextureSet(setKey);
@@ -622,16 +615,17 @@ function buildStaticWorld() {
   skyDome = createStormSkyDome();
   scene.add(skyDome);
 
-  oceanMesh = createOceanMesh();
+  oceanMesh = createOceanMesh({ gridSegs: isSoftwareWebGL ? 48 : 160 });
   scene.add(oceanMesh);
 
+  const floodSegs = isSoftwareWebGL ? 24 : 72;
   courtyardWater = createFloodWaterMesh({
     width: 26.8,
     depth: 44.5,
     x: 0,
     z: -6.0,
     y: FLOOD_WATER_Y_COURTYARD,
-    segs: 52,
+    segs: floodSegs,
   });
   scene.add(courtyardWater);
 
@@ -641,7 +635,7 @@ function buildStaticWorld() {
     x: 0,
     z: -101.5,
     y: FLOOD_WATER_Y_NAVE,
-    segs: 52,
+    segs: floodSegs,
   });
   scene.add(naveWater);
 
@@ -706,11 +700,15 @@ function buildDestructibleVisuals() {
     root.position.set(d.x, d.y, d.z);
     if (d.kind === "pillar") {
       const intactMesh = cloneAsset(assets, "pillar_cracked");
-      const stumpMesh = cloneAsset(assets, "pillar_stump");
-      disableShadows(stumpMesh);
-      stumpMesh.visible = !d.intact;
       intactMesh.visible = d.intact;
-      root.add(intactMesh, stumpMesh);
+      root.add(intactMesh);
+      // Only create static stump on resume if pillar was already broken before physics existed
+      let stumpMesh = null;
+      if (!d.intact) {
+        stumpMesh = cloneAsset(assets, "pillar_stump");
+        disableShadows(stumpMesh);
+        root.add(stumpMesh);
+      }
       destructibleMeshes.set(d.id, {
         root,
         intactMesh,
@@ -753,8 +751,8 @@ function spawnEnemyVisual(e) {
     reaver: "enemy_reaver",
     odran: "boss_odran",
   };
-  const group = cloneAsset(assets, keyMap[e.type] || "enemy_sentinel");
-  const rig = bindCharacterRig(group, e.type);
+  const { group, clips } = cloneCharacterBundle(assets, keyMap[e.type] || "enemy_sentinel");
+  const rig = bindCharacterRig(group, e.type, clips);
 
   if (e.type === "sentinel") {
     if (rig.nodes.weapon_socket) {
@@ -771,8 +769,8 @@ function spawnEnemyVisual(e) {
     if (rig.nodes.weapon_socket) {
       rig.nodes.weapon_socket.add(cloneAsset(assets, "odran_flail"));
     }
-    rebindRigAttachments(rig);
   }
+  rebindRigAttachments(rig);
 
   group.position.set(e.x, e.y, e.z);
   group.rotation.y = e.facing + Math.PI;
@@ -798,10 +796,11 @@ function rebuildActorVisualsForRun() {
 }
 
 function initHeroVisual() {
-  const heroGroup = cloneAsset(assets, "hero_knight");
-  heroRig = bindCharacterRig(heroGroup, "hero");
+  const { group: heroGroup, clips } = cloneCharacterBundle(assets, "hero_knight");
+  heroRig = bindCharacterRig(heroGroup, "hero", clips);
   if (heroRig.nodes.weapon_socket) {
     heroRig.nodes.weapon_socket.add(cloneAsset(assets, "hero_greatsword"));
+    rebindRigAttachments(heroRig);
   }
   scene.add(heroGroup);
   heroCape = createCapeCloth(scene);
@@ -894,20 +893,25 @@ function processSimEvents(events) {
         const dEntry = destructibleMeshes.get(ev.id);
         if (dEntry) {
           dEntry.intactMesh.visible = false;
-          if (dEntry.stumpMesh) dEntry.stumpMesh.visible = true;
           dEntry.lastIntact = false;
         }
-        particles.spawnDebrisBurst(
-          ev.x,
-          y,
-          ev.z,
+        physics?.spawnFracturedDestructible(
+          assets.pillar_fractured,
+          { x: ev.x, y, z: ev.z },
+          0,
           ev.fallDirX,
           ev.fallDirZ,
           "pillar",
-          18,
-          (sx, sz) => {
-            addFloorRipple(sx, sz, 0.9);
-          },
+          { byBossCharge: Boolean(ev.byBossCharge) },
+        );
+        particles.spawnDustCloud(ev.x, y + 1.2, ev.z, 2.2, 34, 0x8d9bb0);
+        particles.spawnDustCloud(
+          ev.x + (ev.fallDirX || 0) * 1.6,
+          y + 3.2,
+          ev.z + (ev.fallDirZ || -1) * 1.6,
+          2.0,
+          22,
+          0x77869c,
         );
         telegraphPool.spawnShockwave(ev.x, y + 0.28, ev.z, 0x70c4ff, 4.8, 0.55);
         addFloorRipple(ev.x, ev.z, 2.1);
@@ -927,15 +931,24 @@ function processSimEvents(events) {
           dEntry.intactMesh.visible = false;
           dEntry.lastIntact = false;
         }
-        particles.spawnDebrisBurst(
-          ev.x,
-          y,
-          ev.z,
+        const isUrn = ev.type === "urn_shatter";
+        const dx = ev.x - simState.hero.x;
+        const dz = ev.z - simState.hero.z;
+        physics?.spawnFracturedDestructible(
+          assets[isUrn ? "urn_fractured" : "barricade_fractured"],
+          { x: ev.x, y, z: ev.z },
           0,
-          -1,
-          ev.type === "urn_shatter" ? "urn" : "barricade",
-          ev.type === "urn_shatter" ? 10 : 12,
-          (sx, sz) => addFloorRipple(sx, sz, 0.45),
+          dx,
+          dz,
+          isUrn ? "urn" : "barricade",
+        );
+        particles.spawnDustCloud(
+          ev.x,
+          y + 0.7,
+          ev.z,
+          isUrn ? 0.9 : 1.5,
+          isUrn ? 16 : 24,
+          isUrn ? 0x9aa4b4 : 0x7a6856,
         );
         audio.playPillarShatter();
         break;
@@ -951,6 +964,11 @@ function processSimEvents(events) {
           0.65,
         );
         audio.playBrazierKindle();
+        showBannerToast(
+          ev.swordName ? `✦ ${ev.swordName.toUpperCase()} AWAKENS` : "✦ SANCTUARY BRAZIER KINDLED",
+          "gold",
+          2.4,
+        );
         saveRunCheckpoint(simState);
         break;
       case "portcullis_open":
@@ -1063,24 +1081,28 @@ function syncVisualEntities(dt) {
   const isTitlePose = screenMode === "title" || screenMode === "loading";
   const heroVisX = isTitlePose ? 0 : h.x;
   const heroVisY = isTitlePose ? 0 : h.y;
-  const heroVisZ = isTitlePose ? 3.4 : h.z;
+  const heroVisZ = isTitlePose ? 8.2 : h.z;
   const heroVisFacing = isTitlePose ? Math.PI : h.facing;
+  const animDt = screenMode === "playing" && simState.hitStop > 0 ? 0 : dt;
   if (heroRig) {
     heroRig.group.position.set(heroVisX, heroVisY, heroVisZ);
     heroRig.group.rotation.y = heroVisFacing + Math.PI;
     updateCharacterRig(
       heroRig,
-      isTitlePose ? { action: "idle", actionTimer: 0, actionDuration: 1 } : h,
+      isTitlePose
+        ? { action: "idle", vx: 0, vz: 0, swordTier: 0, actionTimer: 0, actionDuration: 1 }
+        : h,
       t,
-      dt,
+      isTitlePose ? dt : animDt,
     );
 
     const bladeSeg = getBladeSegment(heroRig);
     const swingActive =
       !isTitlePose && h.action === "attack" && h.actionTimer < h.actionDuration * 0.78;
-    const isGold = h.parryFlashTimer > 0 || h.undertowEmpowerTimer > 0;
-    if (isGold) {
+    if (h.parryFlashTimer > 0) {
       slashTrail.setTint(0xffdf7a, 0xfffaec);
+    } else if ((h.swordTier ?? 0) >= 3) {
+      slashTrail.setTint(0x92f0ff, 0xffffff);
     } else {
       slashTrail.setTint(0x45d2ff, 0xe8fbff);
     }
@@ -1112,9 +1134,13 @@ function syncVisualEntities(dt) {
     if (!e.alive) {
       if (entry) {
         entry.deathFade += dt;
-        entry.rig.group.position.y -= dt * 0.9;
-        entry.rig.group.scale.setScalar(Math.max(0.01, 1 - entry.deathFade * 0.9));
-        if (entry.deathFade >= 1.1) {
+        updateCharacterRig(entry.rig, { ...e, aiState: "dead", vx: 0, vz: 0 }, t, dt);
+        if (entry.deathFade > 1.1) {
+          const fadeT = (entry.deathFade - 1.1) / 1.1;
+          entry.rig.group.position.y = e.y - fadeT * 0.85;
+          entry.rig.group.scale.setScalar(Math.max(0.01, 1 - fadeT * 0.92));
+        }
+        if (entry.deathFade >= 2.2) {
           scene.remove(entry.rig.group);
           enemyRigs.delete(e.id);
         }
@@ -1134,7 +1160,7 @@ function syncVisualEntities(dt) {
     g.visible = true;
     g.position.set(e.x, e.y, e.z);
     g.rotation.y = e.facing + Math.PI;
-    updateCharacterRig(entry.rig, e, t, dt);
+    updateCharacterRig(entry.rig, e, t, animDt);
 
     if (entry.bossLight) {
       entry.bossLight.color.setHex(
@@ -1358,8 +1384,7 @@ function syncVisualEntities(dt) {
 function updateHud() {
   const h = simState.hero;
   const zoneObj = ZONES.find((z) => z.id === simState.zone) || ZONES[0];
-  el.zoneLabel.textContent =
-    simState.ngPlus > 0 ? `${zoneObj.name} · NG+${simState.ngPlus}` : zoneObj.name;
+  el.zoneLabel.textContent = zoneObj.name;
 
   for (let i = 0; i < 3; i++) {
     el.brazierPips[i].classList.toggle("lit", Boolean(simState.braziers[i]?.lit));
@@ -1385,16 +1410,6 @@ function updateHud() {
   el.icoAttack.textContent = h.parryReady ? "✦" : "⚔️";
   el.lblAttack.textContent = h.parryReady ? "PARRY!" : "STRIKE";
 
-  // Blessings mini badges
-  if (el.blessBadges.childElementCount !== h.blessings.length) {
-    el.blessBadges.innerHTML = h.blessings
-      .map((id) => {
-        const b = BLESSINGS_BY_ID[id];
-        return b ? `<span class="vt-bless-pip" title="${b.name}">${b.icon}</span>` : "";
-      })
-      .join("");
-  }
-
   // Boss Bar
   const boss = simState.enemies.find((e) => e.isBoss);
   const showBoss = Boolean(boss && boss.alive && (simState.bossActive || simState.zone === "nave"));
@@ -1405,24 +1420,6 @@ function updateHud() {
     el.bossHpFill.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
     const stagFrac = boss.aiState === "staggered" ? 1 : boss.stagger / boss.staggerMax;
     el.bossStagFill.style.width = `${Math.max(0, Math.min(100, stagFrac * 100))}%`;
-  }
-
-  // Contextual Coach Hint
-  if (!meta.coachDismissed && screenMode === "playing") {
-    let hint = "";
-    if (h.parryReady) {
-      hint = "✦ GOLDEN GLINT! Tap ⚔️ PARRY now to stun & open a 2.2× Riposte!";
-    } else if (simState.zone === "viaduct" && simState.surge.phase === "telegraph") {
-      hint = "🌊 TIDAL SURGE incoming! Step onto raised side alcoves or Dash / Wave-Parry!";
-    } else if (simState.bossActive && boss?.alive && simState.bossPhase === 1) {
-      hint = "🪨 Lure Odran's crimson bull-rush into a cracked Nave Pillar to kneel him!";
-    } else if (simState.zone === "courtyard" && simState.stats.kills === 0) {
-      hint = "Hold & drag anywhere to move · Tap ⚔️ Strike · Quick-flick to Tide-Dash";
-    }
-    el.coach.hidden = !hint;
-    if (hint) el.coachText.textContent = hint;
-  } else {
-    el.coach.hidden = true;
   }
 
   // Zone / Surge transitions
@@ -1439,53 +1436,11 @@ function updateHud() {
   }
 }
 
-function renderBlessingModal() {
-  const choices = simState.pendingBlessingChoices;
-  if (!choices || choices.length === 0) {
-    el.blessingModal.hidden = true;
-    return;
-  }
-  const litCount = simState.braziers.filter((b) => b.lit).length;
-  el.blessingTitle.textContent =
-    litCount >= 3 ? "Sanctuary Blessing" : `Choose a Tide Blessing (${litCount}/3)`;
-  el.blessingCards.innerHTML = "";
-  for (const b of choices) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "vt-bless-card";
-    btn.innerHTML = `
-      <div class="vt-bless-card-ico">${b.icon}</div>
-      <div class="vt-bless-card-body">
-        <div class="vt-bless-card-head">
-          <span class="vt-bless-card-name">${b.name}</span>
-          <span class="vt-bless-card-tag">${b.tag}</span>
-        </div>
-        <div class="vt-bless-card-desc">${b.desc}</div>
-      </div>
-    `;
-    btn.addEventListener("click", () => {
-      audio.unlock();
-      applyBlessing(simState, b.id);
-      el.blessingModal.hidden = true;
-      updateHud();
-      saveRunCheckpoint(simState);
-    });
-    el.blessingCards.appendChild(btn);
-  }
-  el.blessingModal.hidden = false;
-}
-
 function syncTitleMeta() {
-  el.metaMedals.textContent = String(meta.medals.length);
   el.metaWins.textContent = String(meta.wins);
   el.metaBest.textContent = meta.bestTimeSec ? formatTime(meta.bestTimeSec) : "—";
   const hasSaved = Boolean(loadSavedRun());
   el.btnContinue.hidden = !hasSaved;
-  el.btnNgPlus.hidden = meta.wins <= 0;
-  el.lblNgTier.textContent = String((meta.highestNgPlus || 0) + 1);
-  el.btnBossRush.textContent = meta.bossRushUnlocked ? "⚡ Boss Rush" : "🔒 Boss Rush";
-  el.btnBossRush.disabled = !meta.bossRushUnlocked;
-  el.btnBossRush.style.opacity = meta.bossRushUnlocked ? "1" : "0.52";
 }
 
 function setScreenMode(mode) {
@@ -1498,7 +1453,6 @@ function setScreenMode(mode) {
   el.pauseModal.hidden = mode !== "paused";
   if (mode === "title") {
     el.endModal.hidden = true;
-    el.blessingModal.hidden = true;
     syncTitleMeta();
   }
 }
@@ -1506,76 +1460,56 @@ function setScreenMode(mode) {
 // ---------------------------------------------------------------------------
 // Game Flow Actions
 // ---------------------------------------------------------------------------
-function startNewRun(mode = "odyssey", ngPlus = 0) {
+function startNewRun() {
   audio.unlock();
-  simState = createGameState({ seed: Date.now() & 0xfffffff, mode, ngPlus });
+  simState = createGameState({ seed: Date.now() & 0xfffffff });
   lastZoneId = simState.zone;
   lastSurgePhase = "calm";
+  physics?.reset();
   rebuildActorVisualsForRun();
   saveRunCheckpoint(simState);
   el.endModal.hidden = true;
-  el.blessingModal.hidden = true;
   setScreenMode("playing");
   updateHud();
-  showBannerToast(
-    mode === "boss_rush"
-      ? "BOSS RUSH · ODRAN AWAITS"
-      : ngPlus > 0
-        ? `ABYSSAL NG+${ngPlus} BEGINS`
-        : "THE SUNKEN CLOISTER",
-    "",
-    2.4,
-  );
+  showBannerToast("THE SUNKEN CLOISTER", "", 2.4);
 }
 
 function continueSavedRun() {
   audio.unlock();
   const saved = loadSavedRun();
-  if (!saved) return startNewRun("odyssey", 0);
+  if (!saved) return startNewRun();
   simState = saved;
   lastZoneId = simState.zone;
   lastSurgePhase = simState.surge?.phase || "calm";
+  physics?.reset();
   rebuildActorVisualsForRun();
   el.endModal.hidden = true;
   setScreenMode("playing");
   updateHud();
-  renderBlessingModal();
   showBannerToast("ODYSSEY RESUMED", "", 2.0);
 }
 
 function onRunVictory() {
   clearSavedRun();
-  const newlyEarned = evalMedals(simState);
-  simState.medals = newlyEarned;
   meta.wins += 1;
-  meta.bossRushUnlocked = true;
-  meta.highestNgPlus = Math.max(meta.highestNgPlus || 0, simState.ngPlus + 1);
   meta.bestParries = Math.max(meta.bestParries || 0, simState.stats.parries);
   if (!meta.bestTimeSec || simState.runTime < meta.bestTimeSec) {
     meta.bestTimeSec = simState.runTime;
   }
-  const merged = new Set([...meta.medals, ...newlyEarned]);
-  meta.medals = Array.from(merged);
   saveMeta();
 
-  el.endKicker.textContent =
-    simState.ngPlus > 0 ? `ABYSSAL NG+${simState.ngPlus} CLEARED` : "SANCTUARY CLEANSED";
+  const swordSpec = getSwordSpec(simState.hero);
+  el.endKicker.textContent = "SANCTUARY CLEANSED";
   el.endTitle.textContent = "THE TIDE SUBSIDES";
   el.endSub.textContent = `Odran falls beneath the Sunken Bell in ${formatTime(simState.runTime)}.`;
   el.endStats.innerHTML = `
     <div class="vt-stat-box"><div class="lbl">Time</div><div class="val">${formatTime(simState.runTime)}</div></div>
     <div class="vt-stat-box"><div class="lbl">Storm Parries</div><div class="val">${simState.stats.parries}</div></div>
     <div class="vt-stat-box"><div class="lbl">Pillars Shattered</div><div class="val">${simState.stats.pillarsBroken}</div></div>
-    <div class="vt-stat-box"><div class="lbl">Ripostes</div><div class="val">${simState.stats.ripostes}</div></div>
+    <div class="vt-stat-box"><div class="lbl">Blade</div><div class="val">${swordSpec.name}</div></div>
   `;
-  el.endMedals.innerHTML = newlyEarned
-    .map((id) => {
-      const m = MEDALS_BY_ID[id];
-      return m ? `<span class="vt-medal-chip">${m.icon} ${m.name}</span>` : "";
-    })
-    .join("");
-  el.btnEndPrimary.textContent = `Enter Abyssal NG+${simState.ngPlus + 1}`;
-  el.btnEndPrimary.onclick = () => startNewRun("odyssey", simState.ngPlus + 1);
+  el.btnEndPrimary.textContent = "Play Again";
+  el.btnEndPrimary.onclick = () => startNewRun();
   el.btnEndSecondary.textContent = "Title Screen";
   el.btnEndSecondary.onclick = () => setScreenMode("title");
   setScreenMode("end");
@@ -1586,17 +1520,17 @@ function onRunDefeat() {
   el.endKicker.textContent = "YOUR LANTERN FLICKERS";
   el.endTitle.textContent = "YOUR LIGHT FADES";
   el.endSub.textContent = simState.checkpointBrazierId
-    ? "Rise once more at your kindled Sanctuary Brazier with your Tide Blessings intact."
+    ? "Rise once more at your kindled Sanctuary Brazier with your tempered blade intact."
     : "The storm tide claims the cloister. Rise and face the drowned wardens again.";
   el.endStats.innerHTML = `
     <div class="vt-stat-box"><div class="lbl">Storm Parries</div><div class="val">${simState.stats.parries}</div></div>
     <div class="vt-stat-box"><div class="lbl">Foes Cleared</div><div class="val">${simState.stats.kills}</div></div>
   `;
-  el.endMedals.innerHTML = "";
   el.btnEndPrimary.textContent = simState.checkpointBrazierId ? "🔥 Rise at Brazier" : "Rise Again";
   el.btnEndPrimary.onclick = () => {
     audio.unlock();
     respawnAtCheckpoint(simState);
+    physics?.reset();
     rebuildActorVisualsForRun();
     saveRunCheckpoint(simState);
     el.endModal.hidden = true;
@@ -1618,10 +1552,10 @@ function updateCamera(dt) {
     const orbitAng = t * 0.16;
     const targetPos = new THREE.Vector3(
       Math.sin(orbitAng) * 2.1 + 1.15,
-      2.08,
-      8.6 + Math.cos(orbitAng) * 0.55,
+      2.15,
+      12.6 + Math.cos(orbitAng) * 0.55,
     );
-    const targetLook = new THREE.Vector3(0.0, 1.55, -18.0);
+    const targetLook = new THREE.Vector3(0.0, 1.6, -14.0);
     camCurPos.lerp(targetPos, 1 - Math.exp(-4 * dt));
     camCurLook.lerp(targetLook, 1 - Math.exp(-4 * dt));
     camera.position.copy(camCurPos);
@@ -1809,12 +1743,6 @@ function bindEvents() {
   wireActionBtn(el.btnCleave, "cleave");
   wireActionBtn(el.btnFlask, "flask");
 
-  el.btnCoachClose.addEventListener("click", () => {
-    meta.coachDismissed = true;
-    saveMeta();
-    el.coach.hidden = true;
-  });
-
   // Pause / Menu / Guide / Photo Buttons
   el.btnMenu.addEventListener("click", () => {
     if (screenMode === "playing") {
@@ -1856,6 +1784,7 @@ function bindEvents() {
 
   el.btnRestartCheckpoint.addEventListener("click", () => {
     respawnAtCheckpoint(simState);
+    physics?.reset();
     rebuildActorVisualsForRun();
     saveRunCheckpoint(simState);
     setScreenMode("playing");
@@ -1868,13 +1797,7 @@ function bindEvents() {
 
   // Title Buttons
   el.btnContinue.addEventListener("click", continueSavedRun);
-  el.btnNewOdyssey.addEventListener("click", () => startNewRun("odyssey", 0));
-  el.btnNgPlus.addEventListener("click", () =>
-    startNewRun("odyssey", (meta.highestNgPlus || 0) + 1),
-  );
-  el.btnBossRush.addEventListener("click", () => {
-    if (meta.bossRushUnlocked) startNewRun("boss_rush", 0);
-  });
+  el.btnNewOdyssey.addEventListener("click", () => startNewRun());
 
   function openGuide(fromMode) {
     pauseReturnMode = fromMode;
@@ -1944,6 +1867,9 @@ function handleResize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   postfx.resize(w, h, window.devicePixelRatio || 1);
+  if (particles) {
+    particles.setPixelRatio(postfx.getStats().dprApplied);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2002,15 +1928,21 @@ function tick(nowMs) {
     // Periodic natural lightning flash subtle audio
   }
 
-  // Adaptive quality monitor during first 3 seconds of active play
-  if (screenMode === "playing" && meta.quality === "auto" && !autoQualityEvaluated) {
+  // Adaptive quality monitor during first 3 seconds of active play (hardware GPU only)
+  if (
+    !isSoftwareWebGL &&
+    screenMode === "playing" &&
+    meta.quality === "auto" &&
+    !autoQualityEvaluated
+  ) {
     fpsSamples.push(rawDt);
     if (fpsSamples.length >= 120) {
       autoQualityEvaluated = true;
       const avgDt = fpsSamples.reduce((a, b) => a + b, 0) / fpsSamples.length;
-      if (avgDt > 0.036) {
-        postfx.setQuality("perf");
-        particles.setQuality("perf");
+      if (avgDt > 0.045) {
+        postfx.setQuality("high");
+        particles.setQuality("high");
+        particles.setPixelRatio(postfx.getStats().dprApplied);
       }
     }
   }
@@ -2029,7 +1961,6 @@ function tick(nowMs) {
       cleave: inputQueue.cleave,
       flask: inputQueue.flask,
       kindle: inputQueue.kindle,
-      pickBlessingId: inputQueue.pickBlessingId,
     };
 
     inputQueue.attack = false;
@@ -2037,14 +1968,30 @@ function tick(nowMs) {
     inputQueue.cleave = false;
     inputQueue.flask = false;
     inputQueue.kindle = false;
-    inputQueue.pickBlessingId = null;
 
     const { events } = stepSim(simState, frameInput, rawDt);
     processSimEvents(events);
 
-    if (simState.pendingBlessingChoices && el.blessingModal.hidden) {
-      renderBlessingModal();
+    if (physics) {
+      physics.step(rawDt, {
+        onChunkSplash: (sx, sy, sz, strength) => {
+          addFloorRipple(sx, sz, Math.min(1.8, 0.55 + strength * 0.7));
+          particles.spawnSplash(
+            sx,
+            sy + 0.04,
+            sz,
+            Math.round(4 + strength * 5),
+            0.7 + strength * 0.4,
+          );
+          audio.playSplash(Math.min(1.2, 0.4 + strength * 0.5));
+        },
+        onChunkClatter: (cx, cy, cz, strength) => {
+          particles.spawnDustCloud(cx, cy, cz, 0.55 + strength * 0.35, 6, 0x8493a8);
+          if (strength > 0.65) audio.playHit(false);
+        },
+      });
     }
+
     updateHud();
     audio.setZoneMix(
       simState.zone,
@@ -2105,6 +2052,13 @@ async function boot() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
 
+  isSoftwareWebGL = detectSoftwareWebGL(renderer);
+  const maxAniso = renderer.capabilities.getMaxAnisotropy?.() || 4;
+  initTextures({
+    resolution: isSoftwareWebGL ? 512 : 1024,
+    anisotropy: isSoftwareWebGL ? 2 : Math.min(8, maxAniso),
+  });
+
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x060b16);
   scene.fog = new THREE.FogExp2(0x091326, 0.0085);
@@ -2127,14 +2081,18 @@ async function boot() {
   dirLight.position.set(-18, 29, -26);
   dirLight.target = keyLightTarget;
   dirLight.castShadow = true;
-  dirLight.shadow.mapSize.set(1024, 1024);
+  const shadowRes = isSoftwareWebGL ? 512 : 2048;
+  const shadowHalf = isSoftwareWebGL ? 22 : 18;
+  const shadowY = isSoftwareWebGL ? 24 : 20;
+  dirLight.shadow.mapSize.set(shadowRes, shadowRes);
   dirLight.shadow.camera.near = 2;
   dirLight.shadow.camera.far = 95;
-  dirLight.shadow.camera.left = -22;
-  dirLight.shadow.camera.right = 22;
-  dirLight.shadow.camera.top = 24;
-  dirLight.shadow.camera.bottom = -24;
-  dirLight.shadow.bias = -0.0005;
+  dirLight.shadow.camera.left = -shadowHalf;
+  dirLight.shadow.camera.right = shadowHalf;
+  dirLight.shadow.camera.top = shadowY;
+  dirLight.shadow.camera.bottom = -shadowY;
+  dirLight.shadow.bias = -0.0004;
+  dirLight.shadow.normalBias = 0.035;
   scene.add(dirLight);
 
   const rimLight = new THREE.DirectionalLight(0x88bef8, 1.05);
@@ -2145,10 +2103,10 @@ async function boot() {
   roseFill.position.set(0, 9.5, -118);
   scene.add(roseFill);
 
-  postfx = createPostFX(renderer, scene, camera);
+  postfx = createPostFX(renderer, scene, camera, { isSoftware: isSoftwareWebGL });
   handleResize();
 
-  // Load all 42 Blender GLBs
+  // Load all 41 Blender GLBs + initialize Rapier 3D physics world
   assets = await loadAllAssets((fraction, _key, completed, total) => {
     loadedCount = completed;
     const pct = Math.round(fraction * 100);
@@ -2156,6 +2114,7 @@ async function boot() {
     el.loadingCount.textContent = `${completed} / ${total}`;
   });
   loadedCount = Object.keys(assets).length;
+  physics = await createPhysicsWorld(scene);
 
   buildStaticWorld();
   initHeroVisual();
@@ -2187,8 +2146,10 @@ window.__vesper = {
     portcullisOpen: simState.portcullisOpen,
     bossActive: simState.bossActive,
     bossPhase: simState.bossPhase,
-    pendingBlessingChoices: simState.pendingBlessingChoices,
+    swordTier: simState.hero.swordTier,
     hero: { ...simState.hero },
+    heroAnim: getRigAnimationState(heroRig),
+    physics: physics?.getStats?.() ?? null,
     surge: { ...simState.surge },
     stats: { ...simState.stats },
     braziers: simState.braziers.map((b) => ({ id: b.id, lit: b.lit })),
@@ -2218,12 +2179,14 @@ window.__vesper = {
       loadedAssets: loadedCount,
       drawCalls: pStats.calls || renderer?.info?.render?.calls || 0,
       triangles: pStats.triangles || renderer?.info?.render?.triangles || 0,
+      isSoftwareWebGL,
+      postfx: pStats,
+      physics: physics?.getStats?.() ?? null,
       meta: { ...meta },
     };
   },
   teleportToZone: (target) => {
-    simState.pendingBlessingChoices = null;
-    el.blessingModal.hidden = true;
+    physics?.reset();
     if (target === "courtyard") {
       simState.hero.x = 0;
       simState.hero.z = 5.5;

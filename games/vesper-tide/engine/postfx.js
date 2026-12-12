@@ -21,7 +21,7 @@ void main() {
   float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   float soft = smoothstep(uThreshold, uThreshold + 0.35, lum);
   float excess = max(lum - uThreshold, 0.0);
-  vec3 bloom = c.rgb * soft * (0.65 + excess * 0.85);
+  vec3 bloom = c.rgb * soft * (0.68 + excess * 0.85);
   gl_FragColor = vec4(bloom, 1.0);
 }
 `;
@@ -45,11 +45,13 @@ void main() {
 }
 `;
 
-// Composite pass: chromatic aberration pulse + additive bloom + ACES Filmic + vignette + low-HP heartbeat
+// Composite pass: chromatic aberration pulse + dual-mip selective bloom + ACES Filmic + vignette + low-HP heartbeat
 const COMPOSITE_FRAG = /* glsl */ `
 uniform sampler2D tScene;
-uniform sampler2D tBloom;
+uniform sampler2D tBloomHalf;
+uniform sampler2D tBloomQuarter;
 uniform float uBloomStrength;
+uniform float uWideBloom;
 uniform float uChromatic;
 uniform float uExposure;
 uniform float uLowHp;
@@ -83,7 +85,6 @@ void main() {
   vec2 centered = vUv - 0.5;
   float dist = length(centered);
 
-  // Radial chromatic aberration pulse on parry / riposte / shatter impacts
   vec3 col;
   if (uChromatic > 0.0005) {
     vec2 shift = centered * (uChromatic * 0.022 * (0.4 + dist * 1.4));
@@ -94,20 +95,21 @@ void main() {
     col = texture2D(tScene, vUv).rgb;
   }
 
-  // Selective bloom additive composite
   if (uBloomStrength > 0.001) {
-    vec3 bloom = texture2D(tBloom, vUv).rgb;
+    vec3 bloom = texture2D(tBloomHalf, vUv).rgb * 0.62;
+    if (uWideBloom > 0.5) {
+      bloom += texture2D(tBloomQuarter, vUv).rgb * 0.52;
+    } else {
+      bloom *= 1.45;
+    }
     col += bloom * uBloomStrength;
   }
 
-  // ACES Filmic Tone Mapping
   col = ACESFilmic(col * uExposure);
 
-  // Subtle dark Gothic edge vignette
   float vig = smoothstep(0.32, 0.92, dist);
   col *= 1.0 - vig * 0.34;
 
-  // Low-HP crimson heartbeat pulse along screen edges
   if (uLowHp > 0.01) {
     float beat1 = pow(max(0.0, sin(uTime * 4.8)), 4.0);
     float beat2 = pow(max(0.0, sin(uTime * 4.8 - 0.65)), 6.0) * 0.6;
@@ -117,54 +119,100 @@ void main() {
   }
 
   col = linearToSRGB(col);
-  // Subtle micro-dither prevents 8-bit banding on dark cathedral shadows
   col += (hash12(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) * (1.0 / 255.0);
 
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 `;
 
-function detectSupportedTargetType(renderer) {
-  if (!renderer || typeof renderer.getContext !== "function") {
-    return THREE.UnsignedByteType;
-  }
-  const gl = renderer.getContext();
-  const isWebGL2 = Boolean(renderer.capabilities?.isWebGL2);
-  const hasExt =
-    gl.getExtension("EXT_color_buffer_float") ||
-    (isWebGL2 && gl.getExtension("EXT_color_buffer_half_float")) ||
-    gl.getExtension("OES_texture_half_float");
-
-  if (!hasExt) return THREE.UnsignedByteType;
-
-  let testRT = null;
-  const prevTarget = renderer.getRenderTarget();
+export function detectSoftwareWebGL(renderer) {
   try {
-    testRT = new THREE.WebGLRenderTarget(4, 4, {
-      type: THREE.HalfFloatType,
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("perf") === "ci") return true;
+    }
+    const gl = renderer?.getContext?.();
+    if (!gl) return true;
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+    if (dbg) {
+      const name = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "");
+      if (/swiftshader|llvmpipe|software rasterizer|softpipe/i.test(name)) {
+        return true;
+      }
+    }
+    const baseName = String(gl.getParameter(gl.RENDERER) || "");
+    if (/swiftshader|llvmpipe/i.test(baseName)) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function testTarget(renderer, type, samples) {
+  const gl = renderer.getContext();
+  const prevTarget = renderer.getRenderTarget();
+  let rt = null;
+  try {
+    rt = new THREE.WebGLRenderTarget(8, 8, {
+      type,
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
+      stencilBuffer: false,
+      samples,
     });
-    renderer.setRenderTarget(testRT);
+    renderer.setRenderTarget(rt);
     const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
     renderer.setRenderTarget(prevTarget);
-    testRT.dispose();
-    return status === gl.FRAMEBUFFER_COMPLETE ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    rt.dispose();
+    return status === gl.FRAMEBUFFER_COMPLETE;
   } catch {
     try {
       renderer.setRenderTarget(prevTarget);
-      if (testRT) testRT.dispose();
+      if (rt) rt.dispose();
     } catch {
-      // Ignore cleanup errors
+      // ignore
     }
-    return THREE.UnsignedByteType;
+    return false;
   }
 }
 
-export function createPostFX(renderer, scene, camera) {
-  const targetType = detectSupportedTargetType(renderer);
+function detectRenderTargetCaps(renderer, isSoftware) {
+  if (!renderer || typeof renderer.getContext !== "function") {
+    return { targetType: THREE.UnsignedByteType, msaaSamples: 0 };
+  }
+  const gl = renderer.getContext();
+  const isWebGL2 = Boolean(renderer.capabilities?.isWebGL2);
+  const hasHalfFloat = Boolean(
+    gl.getExtension("EXT_color_buffer_float") ||
+    (isWebGL2 && gl.getExtension("EXT_color_buffer_half_float")) ||
+    gl.getExtension("OES_texture_half_float"),
+  );
+
+  const preferredType =
+    hasHalfFloat && testTarget(renderer, THREE.HalfFloatType, 0)
+      ? THREE.HalfFloatType
+      : THREE.UnsignedByteType;
+
+  let msaaSamples = 0;
+  if (!isSoftware && isWebGL2) {
+    const maxS = Math.min(4, renderer.capabilities?.maxSamples || 0);
+    for (const candidate of [maxS, 4, 2]) {
+      if (candidate > 0 && candidate <= maxS && testTarget(renderer, preferredType, candidate)) {
+        msaaSamples = candidate;
+        break;
+      }
+    }
+  }
+
+  return { targetType: preferredType, msaaSamples };
+}
+
+export function createPostFX(renderer, scene, camera, opts = {}) {
+  const isSoftware =
+    opts.isSoftware !== undefined ? Boolean(opts.isSoftware) : detectSoftwareWebGL(renderer);
+  const { targetType, msaaSamples } = detectRenderTargetCaps(renderer, isSoftware);
 
   const fsGeo = new THREE.PlaneGeometry(2, 2);
   const fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -173,7 +221,7 @@ export function createPostFX(renderer, scene, camera) {
   const extractMat = new THREE.ShaderMaterial({
     uniforms: {
       tDiffuse: { value: null },
-      uThreshold: { value: 0.8 },
+      uThreshold: { value: 0.78 },
     },
     vertexShader: FULLSCREEN_VERT,
     fragmentShader: EXTRACT_FRAG,
@@ -196,8 +244,10 @@ export function createPostFX(renderer, scene, camera) {
   const compositeMat = new THREE.ShaderMaterial({
     uniforms: {
       tScene: { value: null },
-      tBloom: { value: null },
-      uBloomStrength: { value: 0.72 },
+      tBloomHalf: { value: null },
+      tBloomQuarter: { value: null },
+      uBloomStrength: { value: 0.76 },
+      uWideBloom: { value: isSoftware ? 0.0 : 1.0 },
       uChromatic: { value: 0 },
       uExposure: { value: 1.12 },
       uLowHp: { value: 0 },
@@ -215,14 +265,14 @@ export function createPostFX(renderer, scene, camera) {
 
   let width = 390;
   let height = 844;
-  let dpr = 1.5;
-  let quality = "high";
+  let dpr = isSoftware ? 1.0 : Math.min(3.0, window.devicePixelRatio || 2.0);
+  let quality = isSoftware ? "ci" : "ultra";
   let chromatic = 0;
   let elapsed = 0;
   let lastSceneCalls = 0;
   let lastSceneTriangles = 0;
 
-  function makeRT(w, h, hasDepth) {
+  function makeRT(w, h, hasDepth, samples = 0) {
     return new THREE.WebGLRenderTarget(Math.max(2, w), Math.max(2, h), {
       type: targetType,
       format: THREE.RGBAFormat,
@@ -230,20 +280,27 @@ export function createPostFX(renderer, scene, camera) {
       magFilter: THREE.LinearFilter,
       depthBuffer: hasDepth,
       stencilBuffer: false,
+      samples,
     });
   }
 
-  let rtMain = makeRT(390, 844, true);
-  let rtHalfA = makeRT(195, 422, false);
-  let rtHalfB = makeRT(195, 422, false);
+  let rtMain = makeRT(390, 844, true, msaaSamples);
+  let rtHalfA = makeRT(195, 422, false, 0);
+  let rtHalfB = makeRT(195, 422, false, 0);
+  let rtQuarterA = makeRT(98, 211, false, 0);
+  let rtQuarterB = makeRT(98, 211, false, 0);
 
   function applySizes() {
-    const dprCap = quality === "ultra" ? 2.0 : quality === "high" ? 1.5 : 1.0;
-    const effDpr = Math.min(dpr || 1, dprCap);
+    // Full native iPhone 18 Pro Retina (3.0) on real GPUs; throttle only under SwiftShader CI
+    const dprCap =
+      quality === "ultra" ? 3.0 : quality === "high" ? 2.0 : quality === "ci" ? 1.0 : 1.0;
+    const effDpr = Math.min(Math.max(1, dpr || 1), dprCap);
     const rw = Math.max(2, Math.floor(width * effDpr));
     const rh = Math.max(2, Math.floor(height * effDpr));
     const hw = Math.max(2, Math.floor(rw * 0.5));
     const hh = Math.max(2, Math.floor(rh * 0.5));
+    const qw = Math.max(2, Math.floor(rw * 0.25));
+    const qh = Math.max(2, Math.floor(rh * 0.25));
 
     if (renderer?.setPixelRatio) {
       renderer.setPixelRatio(effDpr);
@@ -255,7 +312,8 @@ export function createPostFX(renderer, scene, camera) {
     rtMain.setSize(rw, rh);
     rtHalfA.setSize(hw, hh);
     rtHalfB.setSize(hw, hh);
-    blurMat.uniforms.uTexelSize.value.set(1 / hw, 1 / hh);
+    rtQuarterA.setSize(qw, qh);
+    rtQuarterB.setSize(qw, qh);
   }
 
   function resize(w, h, nextDpr = window.devicePixelRatio || 1) {
@@ -266,7 +324,7 @@ export function createPostFX(renderer, scene, camera) {
   }
 
   function setQuality(q) {
-    if (q === "ultra" || q === "high" || q === "perf") {
+    if (q === "ultra" || q === "high" || q === "perf" || q === "ci") {
       quality = q;
       applySizes();
     }
@@ -276,12 +334,24 @@ export function createPostFX(renderer, scene, camera) {
     chromatic = Math.max(chromatic, Math.min(2.0, amount));
   }
 
+  function runBlur(srcRT, dstTempRT, w, h, spread) {
+    blurMat.uniforms.uTexelSize.value.set(1 / w, 1 / h);
+    blurMat.uniforms.tDiffuse.value = srcRT.texture;
+    blurMat.uniforms.uDir.value.set(spread, 0);
+    renderer.setRenderTarget(dstTempRT);
+    renderer.render(fsScene, fsCam);
+
+    blurMat.uniforms.tDiffuse.value = dstTempRT.texture;
+    blurMat.uniforms.uDir.value.set(0, spread);
+    renderer.setRenderTarget(srcRT);
+    renderer.render(fsScene, fsCam);
+  }
+
   function render(dt = 0.016, lowHpRatio = 0) {
     elapsed += dt;
     chromatic = Math.max(0, chromatic - dt * 4.2);
 
     if (quality === "perf" && chromatic <= 0.005 && lowHpRatio <= 0.05) {
-      // Ultra-fast direct path on low-end perf mode when no transient FX active
       renderer.setRenderTarget(null);
       renderer.render(scene, camera);
       lastSceneCalls = renderer.info?.render?.calls ?? 0;
@@ -289,7 +359,7 @@ export function createPostFX(renderer, scene, camera) {
       return;
     }
 
-    // 1. Render main 3D scene into main HDR/LDR target
+    // 1. Render main 3D scene into MSAA + HalfFloat target
     renderer.setRenderTarget(rtMain);
     renderer.clear();
     renderer.render(scene, camera);
@@ -297,34 +367,38 @@ export function createPostFX(renderer, scene, camera) {
     lastSceneTriangles = renderer.info?.render?.triangles ?? 0;
 
     const bloomEnabled = quality !== "perf";
+    const useWideBloom = quality === "ultra" || quality === "high";
     if (bloomEnabled) {
-      // 2. Extract luminance >= 0.80 into half-res target A
       extractMat.uniforms.tDiffuse.value = rtMain.texture;
       fsQuad.material = extractMat;
       renderer.setRenderTarget(rtHalfA);
       renderer.render(fsScene, fsCam);
 
-      // 3. Separable Gaussian Blur H + V (2 iterations on ultra, 1 on high)
-      const passes = quality === "ultra" ? 2 : 1;
       fsQuad.material = blurMat;
-      for (let p = 0; p < passes; p++) {
+      runBlur(rtHalfA, rtHalfB, rtHalfA.width, rtHalfA.height, 1.0);
+      if (useWideBloom) {
+        // Second downsampled quarter-res mip for soft cathedral Rose Window & Lightning halo
+        blurMat.uniforms.uTexelSize.value.set(1 / rtHalfA.width, 1 / rtHalfA.height);
         blurMat.uniforms.tDiffuse.value = rtHalfA.texture;
-        blurMat.uniforms.uDir.value.set(1.0 + p * 0.65, 0);
-        renderer.setRenderTarget(rtHalfB);
+        blurMat.uniforms.uDir.value.set(1.25, 0);
+        renderer.setRenderTarget(rtQuarterB);
         renderer.render(fsScene, fsCam);
 
-        blurMat.uniforms.tDiffuse.value = rtHalfB.texture;
-        blurMat.uniforms.uDir.value.set(0, 1.0 + p * 0.65);
-        renderer.setRenderTarget(rtHalfA);
+        blurMat.uniforms.tDiffuse.value = rtQuarterB.texture;
+        blurMat.uniforms.uDir.value.set(0, 1.25);
+        renderer.setRenderTarget(rtQuarterA);
         renderer.render(fsScene, fsCam);
+
+        runBlur(rtQuarterA, rtQuarterB, rtQuarterA.width, rtQuarterA.height, 1.85);
       }
     }
 
-    // 4. Composite final image to default framebuffer with ACES Filmic, Chromatic Pulse & Vignette
     compositeMat.uniforms.tScene.value = rtMain.texture;
-    compositeMat.uniforms.tBloom.value = bloomEnabled ? rtHalfA.texture : rtMain.texture;
+    compositeMat.uniforms.tBloomHalf.value = bloomEnabled ? rtHalfA.texture : rtMain.texture;
+    compositeMat.uniforms.tBloomQuarter.value = useWideBloom ? rtQuarterA.texture : rtHalfA.texture;
     compositeMat.uniforms.uBloomStrength.value =
-      quality === "ultra" ? 0.78 : quality === "high" ? 0.64 : 0.0;
+      quality === "ultra" ? 0.8 : quality === "high" ? 0.7 : quality === "ci" ? 0.56 : 0.0;
+    compositeMat.uniforms.uWideBloom.value = useWideBloom ? 1.0 : 0.0;
     compositeMat.uniforms.uChromatic.value = chromatic;
     compositeMat.uniforms.uLowHp.value = Math.max(0, Math.min(1, lowHpRatio));
     compositeMat.uniforms.uTime.value = elapsed;
@@ -338,6 +412,8 @@ export function createPostFX(renderer, scene, camera) {
     rtMain.dispose();
     rtHalfA.dispose();
     rtHalfB.dispose();
+    rtQuarterA.dispose();
+    rtQuarterB.dispose();
     fsGeo.dispose();
     extractMat.dispose();
     blurMat.dispose();
@@ -346,10 +422,18 @@ export function createPostFX(renderer, scene, camera) {
 
   return {
     targetType,
+    msaaSamples,
+    isSoftware,
     get quality() {
       return quality;
     },
-    getStats: () => ({ calls: lastSceneCalls, triangles: lastSceneTriangles }),
+    getStats: () => ({
+      calls: lastSceneCalls,
+      triangles: lastSceneTriangles,
+      msaaSamples,
+      isSoftware,
+      dprApplied: renderer?.getPixelRatio?.() ?? 1,
+    }),
     setQuality,
     resize,
     triggerChromatic,

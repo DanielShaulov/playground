@@ -32,21 +32,14 @@ tests/ferment/            Node tests (rules, replay goldens, fuzzing)
   core/                   tests for games/ferment/core
   browser/                phone flows and the screenshot gallery (Chromium)
 docs/ferment/             these notes
-.github/workflows/test.yml  the PR gate
-```
-
-Until the Milestone 0 core split lands, the demo is still two files:
-`games/ferment/rules.js` (pure rules) and `games/ferment/game.js` (screen).
+games/ferment/rules.js (pure rules) and `games/ferment/game.js` (screen).
 
 ## Testing
-
-`npm test` runs everything the PR gate runs. Pieces:
 
 | Command                        | What it does                                                                               | Time    |
 | ------------------------------ | ------------------------------------------------------------------------------------------ | ------- |
 | `npm run test:ferment`         | Every `tests/ferment/*.mjs` and `tests/ferment/core/**/*.mjs` under `node --test`          | seconds |
 | `npm run typecheck`            | `tsc` over files under `games/ferment/` that start with `// @ts-check`                     | seconds |
-| `npm run test:checkwiz`        | Another game's rules, kept green by the same gate (needs `npm start` running)              | ~40 s   |
 | `npm run test:ferment:browser` | Plays the phone flows on a small (iPhone SE, 320 px) and a large (iPhone 15 Pro Max) phone | ~1 min  |
 
 A Node test is any `.mjs` file that exits non-zero when something is wrong;
@@ -125,3 +118,4 @@ To work on one: save the email text and run
 whether the replay matches) and writes `start.json` and `now.json`, which a
 Playwright session loads with `window.__ferment.state = <json>`. A fix that
 lives in a save gets a new fixture via `fixtures/make.js`, never an edited one.
+```

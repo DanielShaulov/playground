@@ -1,7 +1,7 @@
 import * as THREE from "../vendor/three.module.min.js";
 
-const COLS = 6;
-const ROWS = 8;
+const COLS = 8;
+const ROWS = 10;
 const NODE_COUNT = COLS * ROWS;
 
 let cachedCapeTex = null;
@@ -9,8 +9,8 @@ let cachedCapeTex = null;
 function getCapeTextures() {
   if (cachedCapeTex) return cachedCapeTex;
 
-  const w = 128;
-  const h = 256;
+  const w = 256;
+  const h = 512;
   const mapC = document.createElement("canvas");
   mapC.width = w;
   mapC.height = h;
@@ -19,44 +19,55 @@ function getCapeTextures() {
   // Rich crimson velvet gradient (darker near shoulders & wet lower edge)
   const bg = mctx.createLinearGradient(0, 0, 0, h);
   bg.addColorStop(0.0, "#660d14");
-  bg.addColorStop(0.35, "#87131d");
+  bg.addColorStop(0.35, "#8c141f");
   bg.addColorStop(0.82, "#590b12");
-  bg.addColorStop(1.0, "#3d080c");
+  bg.addColorStop(1.0, "#3a070b");
   mctx.fillStyle = bg;
   mctx.fillRect(0, 0, w, h);
 
-  // Subtle vertical velvet sheen folds
+  // Subtle vertical velvet sheen folds & woven warp sheen
   for (let x = 0; x < w; x++) {
-    const fold = Math.sin((x / w) * Math.PI * 10) * 0.08;
+    const fold = Math.sin((x / w) * Math.PI * 12) * 0.085;
     if (fold > 0) {
-      mctx.fillStyle = `rgba(255, 110, 120, ${fold.toFixed(3)})`;
+      mctx.fillStyle = `rgba(255, 118, 128, ${fold.toFixed(3)})`;
       mctx.fillRect(x, 0, 1, h);
     }
   }
 
   // Ornate gold embroidered trim along bottom hem & side edges
   mctx.fillStyle = "#d4a644";
-  mctx.fillRect(0, h - 22, w, 10);
-  mctx.fillStyle = "#f2cf78";
-  mctx.fillRect(0, h - 24, w, 3);
-  mctx.fillRect(0, h - 10, w, 3);
+  mctx.fillRect(0, h - 42, w, 18);
+  mctx.fillStyle = "#f4d482";
+  mctx.fillRect(0, h - 46, w, 5);
+  mctx.fillRect(0, h - 20, w, 5);
 
   // Gothic diamond embroidery motif along gold hem band
   mctx.fillStyle = "#5c0b12";
-  for (let x = 8; x < w; x += 16) {
+  for (let x = 14; x < w; x += 28) {
     mctx.beginPath();
-    mctx.moveTo(x, h - 20);
-    mctx.lineTo(x + 4, h - 17);
-    mctx.lineTo(x, h - 14);
-    mctx.lineTo(x - 4, h - 17);
+    mctx.moveTo(x, h - 39);
+    mctx.lineTo(x + 7, h - 33);
+    mctx.lineTo(x, h - 27);
+    mctx.lineTo(x - 7, h - 33);
     mctx.closePath();
     mctx.fill();
   }
 
+  // Subtle gothic heraldic crest stitched near lower third
+  mctx.strokeStyle = "rgba(218, 166, 68, 0.35)";
+  mctx.lineWidth = 3;
+  mctx.beginPath();
+  mctx.moveTo(w * 0.5, h * 0.56);
+  mctx.lineTo(w * 0.5 + 32, h * 0.65);
+  mctx.lineTo(w * 0.5, h * 0.78);
+  mctx.lineTo(w * 0.5 - 32, h * 0.65);
+  mctx.closePath();
+  mctx.stroke();
+
   // Thin gold side piping
   mctx.fillStyle = "#c99a3c";
-  mctx.fillRect(2, 0, 4, h);
-  mctx.fillRect(w - 6, 0, 4, h);
+  mctx.fillRect(4, 0, 7, h);
+  mctx.fillRect(w - 11, 0, 7, h);
 
   const map = new THREE.CanvasTexture(mapC);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -73,20 +84,21 @@ export function createCapeCloth(scene) {
   const uvs = new Float32Array(NODE_COUNT * 2);
   const indices = [];
 
-  // Initialize a gently flared rest silhouette in local XZ/Y
   const restX = new Float32Array(NODE_COUNT);
   const restY = new Float32Array(NODE_COUNT);
   const restZ = new Float32Array(NODE_COUNT);
-  const stepY = 0.165;
+  const stepY = 0.132;
 
   for (let r = 0; r < ROWS; r++) {
     const v = r / (ROWS - 1);
-    const halfWidth = 0.25 + v * 0.14;
+    const halfWidth = 0.25 + v * 0.165;
     for (let c = 0; c < COLS; c++) {
       const u = c / (COLS - 1);
       const idx = r * COLS + c;
+      // Subtle scalloped gothic hem droop along bottom row
+      const scallop = r === ROWS - 1 ? 0.045 * Math.sin(u * Math.PI * 3.0) : 0;
       const rx = (u - 0.5) * 2 * halfWidth;
-      const ry = 1.45 - r * stepY;
+      const ry = 1.45 - r * stepY - scallop;
       const rz = -0.14 - v * 0.16;
 
       restX[idx] = rx;
@@ -102,7 +114,6 @@ export function createCapeCloth(scene) {
       prevPositions[idx * 3 + 2] = rz;
 
       uvs[idx * 2] = u;
-      // Flip V so CanvasTexture top (y=0) maps to row 0 shoulder & bottom gold hem maps to row 7
       uvs[idx * 2 + 1] = 1 - v;
     }
   }
@@ -124,14 +135,12 @@ export function createCapeCloth(scene) {
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  // Build structural, shear, and bend distance constraints
   const constraints = [];
   function addConstraint(a, b, stiffness) {
     const dx = restX[b] - restX[a];
     const dy = restY[b] - restY[a];
     const dz = restZ[b] - restZ[a];
-    const restLen = Math.hypot(dx, dy, dz);
-    constraints.push({ a, b, restLen, stiffness });
+    constraints.push({ a, b, restLen: Math.hypot(dx, dy, dz), stiffness });
   }
 
   for (let r = 0; r < ROWS; r++) {
@@ -139,17 +148,17 @@ export function createCapeCloth(scene) {
       const i = r * COLS + c;
       if (c + 1 < COLS) addConstraint(i, i + 1, 1.0);
       if (r + 1 < ROWS) addConstraint(i, i + COLS, 1.0);
-      if (r + 1 < ROWS && c + 1 < COLS) addConstraint(i, i + COLS + 1, 0.72);
-      if (r + 1 < ROWS && c - 1 >= 0) addConstraint(i, i + COLS - 1, 0.72);
-      if (c + 2 < COLS) addConstraint(i, i + 2, 0.45);
-      if (r + 2 < ROWS) addConstraint(i, i + COLS * 2, 0.45);
+      if (r + 1 < ROWS && c + 1 < COLS) addConstraint(i, i + COLS + 1, 0.74);
+      if (r + 1 < ROWS && c - 1 >= 0) addConstraint(i, i + COLS - 1, 0.74);
+      if (c + 2 < COLS) addConstraint(i, i + 2, 0.48);
+      if (r + 2 < ROWS) addConstraint(i, i + COLS * 2, 0.48);
     }
   }
 
   const { map } = getCapeTextures();
   const mat = new THREE.MeshStandardMaterial({
     map,
-    roughness: 0.76,
+    roughness: 0.74,
     metalness: 0.08,
     side: THREE.DoubleSide,
   });
@@ -182,7 +191,7 @@ function resetCapeBehind(cape, pinL, pinC, pinR, backX, backZ) {
 
   for (let r = 0; r < ROWS; r++) {
     const v = r / (ROWS - 1);
-    const flare = 1 + v * 0.42;
+    const flare = 1 + v * 0.46;
     for (let c = 0; c < COLS; c++) {
       const u = c / (COLS - 1);
       const omt = 1 - u;
@@ -192,7 +201,7 @@ function resetCapeBehind(cape, pinL, pinC, pinR, backX, backZ) {
 
       const idx = (r * COLS + c) * 3;
       const x = pinC.x + (topX - pinC.x) * flare + backX * v * 0.24;
-      const y = topY - r * 0.165;
+      const y = topY - r * 0.132;
       const z = pinC.z + (topZ - pinC.z) * flare + backZ * v * 0.24;
 
       positions[idx] = x;
@@ -228,7 +237,6 @@ export function updateCape(
   const hy = heroPos?.y ?? 0;
   const hz = heroPos?.z ?? 0;
 
-  // Forward along heroYaw in Three.js (+Z rotated by yaw -> sin(yaw), cos(yaw))
   const fwdX = Math.sin(heroYaw);
   const fwdZ = Math.cos(heroYaw);
   const rightX = Math.cos(heroYaw);
@@ -242,7 +250,6 @@ export function updateCape(
     pins?.R ??
     _fallbackR.set(hx + rightX * 0.24 - fwdX * 0.12, hy + 1.46, hz + rightZ * 0.24 - fwdZ * 0.12);
 
-  // Derive actual back vector from shoulder pins so collision matches rig yaw regardless of facing
   const midShoulderX = 0.5 * (pinL.x + pinR.x);
   const midShoulderZ = 0.5 * (pinL.z + pinR.z);
   let backX = pinC.x - midShoulderX;
@@ -263,7 +270,6 @@ export function updateCape(
 
   const { positions, prevPositions, constraints } = cape;
 
-  // Pin all 6 top-row nodes smoothly along quadratic shoulder clasp curve L -> C -> R
   const cCtrlX = 2 * pinC.x - 0.5 * (pinL.x + pinR.x);
   const cCtrlY = 2 * pinC.y - 0.5 * (pinL.y + pinR.y);
   const cCtrlZ = 2 * pinC.z - 0.5 * (pinL.z + pinR.z);
@@ -283,7 +289,6 @@ export function updateCape(
     prevPositions[idx + 2] = z;
   }
 
-  // Storm gale intensification on the exposed Storm Viaduct (-78 < z < -32) & during Tide-Dash
   const onViaduct = hz < -32 && hz > -78;
   const galeMul = (onViaduct ? 2.15 : 1.0) * (isDashing ? 1.45 : 1.0);
   const vxHero = heroVel?.x ?? 0;
@@ -294,7 +299,6 @@ export function updateCape(
   cape.prevDt = safeDt;
   const drag = isDashing ? 0.962 : 0.974;
 
-  // Verlet integration for rows 1..7
   for (let i = COLS; i < NODE_COUNT; i++) {
     const p = i * 3;
     const px = positions[p];
@@ -309,7 +313,6 @@ export function updateCape(
     prevPositions[p + 1] = py;
     prevPositions[p + 2] = pz;
 
-    // Turbulent sea-storm wind curl + aerodynamic dash trail
     const rowFrac = Math.floor(i / COLS) / (ROWS - 1);
     const gustX =
       (Math.sin(time * 2.7 + py * 2.1 + pz * 0.9) * 4.2 +
@@ -335,7 +338,6 @@ export function updateCape(
     positions[p + 2] = pz + vz + az * dtSq;
   }
 
-  // Spine/torso/pelvis collision capsule slightly forward of back clasp
   const capTopX = midShoulderX - backX * 0.13;
   const capTopY = Math.min(pinC.y, 0.5 * (pinL.y + pinR.y)) - 0.14;
   const capTopZ = midShoulderZ - backZ * 0.13;
@@ -350,8 +352,7 @@ export function updateCape(
   const abLenSq = Math.max(0.0001, abX * abX + abY * abY + abZ * abZ);
   const minFloorY = hy + 0.08;
 
-  // 4 distance-constraint passes + capsule collision push-out
-  for (let iter = 0; iter < 4; iter++) {
+  for (let iter = 0; iter < 5; iter++) {
     for (let k = 0; k < constraints.length; k++) {
       const c = constraints[k];
       const ia = c.a * 3;
@@ -386,7 +387,6 @@ export function updateCape(
       }
     }
 
-    // Push free cloth nodes smoothly outside hero back/pelvis capsule and above floor
     for (let i = COLS; i < NODE_COUNT; i++) {
       const p = i * 3;
       const px = positions[p];
@@ -402,9 +402,9 @@ export function updateCape(
       const cz = capTopZ + abZ * t;
       const radius = 0.28 + t * 0.06;
 
-      let ox = px - cx;
-      let oy = py - cy;
-      let oz = pz - cz;
+      const ox = px - cx;
+      const oy = py - cy;
+      const oz = pz - cz;
       const d = Math.hypot(ox, oy, oz);
       if (d < radius) {
         if (d > 1e-4) {

@@ -384,40 +384,6 @@ body {
   );
 }
 
-.vt-coach {
-  pointer-events: auto;
-  align-self: center;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 4px 3px 12px;
-  max-width: min(352px, 92vw);
-  border-radius: 12px;
-  background: rgba(14, 22, 46, 0.92);
-  border: 1px solid rgba(245, 201, 107, 0.45);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
-}
-
-.vt-coach-text {
-  font-size: 12px;
-  line-height: 1.3;
-  color: #fceec7;
-  padding: 5px 0;
-}
-
-.vt-coach-close {
-  appearance: none;
-  min-width: 44px;
-  min-height: 44px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #9cb0cf;
-  font-size: 15px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
 .vt-dock-row {
   display: flex;
   align-items: flex-end;
@@ -453,25 +419,6 @@ body {
 
 .vt-util-btn:active {
   transform: scale(0.94);
-}
-
-.vt-bless-badges {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  max-width: 112px;
-}
-
-.vt-bless-pip {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: rgba(14, 24, 48, 0.86);
-  border: 1px solid rgba(94, 213, 255, 0.4);
-  font-size: 13px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 /* Ergonomic Thumb-Arc Orb Buttons (all >= 50px) */
@@ -906,84 +853,6 @@ body {
   cursor: pointer;
 }
 
-/* --- Blessing Draft Cards --- */
-
-.vt-blessing-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.vt-bless-card {
-  appearance: none;
-  width: 100%;
-  min-height: 70px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid rgba(102, 198, 255, 0.38);
-  background: linear-gradient(135deg, rgba(19, 34, 68, 0.94), rgba(10, 17, 38, 0.98));
-  color: var(--vt-text);
-  text-align: left;
-  font: inherit;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  cursor: pointer;
-}
-
-.vt-bless-card:active {
-  transform: scale(0.98);
-  border-color: #ffe38e;
-}
-
-.vt-bless-card-ico {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: rgba(84, 213, 255, 0.14);
-  border: 1px solid rgba(84, 213, 255, 0.38);
-  font-size: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.vt-bless-card-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.vt-bless-card-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.vt-bless-card-name {
-  font-size: 15px;
-  font-weight: 700;
-  color: #f8fbff;
-}
-
-.vt-bless-card-tag {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(245, 201, 107, 0.18);
-  color: var(--vt-gold);
-}
-
-.vt-bless-card-desc {
-  font-size: 12px;
-  line-height: 1.35;
-  color: var(--vt-muted);
-}
-
 /* --- Pause, Guide & End Sheets --- */
 
 .vt-pause-actions {
@@ -1070,23 +939,6 @@ body {
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: #f8fbff;
-}
-
-.vt-end-medals {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-}
-
-.vt-medal-chip {
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: rgba(245, 201, 107, 0.16);
-  border: 1px solid rgba(245, 201, 107, 0.45);
-  color: #ffe8a3;
-  font-size: 11.5px;
-  font-weight: 700;
 }
 
 .vt-end-btns {

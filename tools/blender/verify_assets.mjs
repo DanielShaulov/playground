@@ -2,19 +2,19 @@
 /**
  * Standalone GLB Asset Verifier for Vesper Tide.
  *
- * Checks all 42 expected GLBs (18 arch + 14 props + 10 chars):
+ * Checks all 41 expected GLBs (16 arch + 15 props + 10 chars):
  *  - Valid GLB v2 binary header ('glTF', version 2) & JSON/BIN chunks
  *  - Non-empty meshes & triangle counts
  *  - Finite accessor min/max bounds & finite POSITION vertex floats
- *  - Total bundle size <= 8 MB
+ *  - Total bundle size <= 24 MB (Voronoi fractures + SkinnedMesh rigs)
  *  - Grounded world-space minY within [-0.25, 0.25] (with explicit exceptions
  *    for hanging ceiling fixtures, wall-mounted/floating props, & weapon grips)
- *  - Required skeletal node names on character & weapon GLBs
+ *  - Required skeletal joints & baked animation clips on character GLBs
  *
  * Usage:
- *   node tools/blender/verify_assets.mjs                  # Require all 42 GLBs
+ *   node tools/blender/verify_assets.mjs                  # Require all 41 GLBs
  *   node tools/blender/verify_assets.mjs --partial        # Check existing GLBs
- *   node tools/blender/verify_assets.mjs --arch-props-only # Require all 32 arch+props
+ *   node tools/blender/verify_assets.mjs --arch-props-only # Require all 31 arch+props
  */
 
 import fs from "node:fs";
@@ -26,7 +26,7 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const ASSETS_DIR = path.join(REPO_ROOT, "games", "vesper-tide", "assets");
 
-const MAX_BUNDLE_BYTES = 8 * 1024 * 1024; // 8 MB
+const MAX_BUNDLE_BYTES = 24 * 1024 * 1024; // 24 MB
 const GLTF_MAGIC = 0x46546c67; // 'glTF'
 const CHUNK_JSON = 0x4e4f534a; // 'JSON'
 const CHUNK_BIN = 0x004e4942; // 'BIN\0'
@@ -39,10 +39,8 @@ const ARCH_FILES = [
   "weeping_angel.glb",
   "pillar_intact.glb",
   "pillar_cracked.glb",
+  "pillar_fractured.glb",
   "pillar_stump.glb",
-  "debris_stone_a.glb",
-  "debris_stone_b.glb",
-  "debris_stone_c.glb",
   "portcullis_frame.glb",
   "portcullis_gate.glb",
   "viaduct_span.glb",
@@ -53,12 +51,13 @@ const ARCH_FILES = [
 ];
 
 const PROP_FILES = [
+  "barricade_fractured.glb",
   "brazier_sanctuary.glb",
   "brazier_wall.glb",
   "sanctuary_bell.glb",
   "chandelier_iron.glb",
   "reliquary_urn.glb",
-  "urn_shard.glb",
+  "urn_fractured.glb",
   "shipwreck_skiff.glb",
   "gargoyle_perch.glb",
   "iron_fence.glb",
@@ -97,108 +96,71 @@ const MIN_Y_EXCEPTIONS = {
   "chars/wraith_censer.glb": "weapon grip origin",
 };
 
+const CORE_RIG_BONES = [
+  "root",
+  "pelvis",
+  "spine_01",
+  "chest",
+  "head",
+  "cape_L",
+  "cape_C",
+  "cape_R",
+  "upper_arm_L",
+  "forearm_L",
+  "hand_L",
+  "shield_L",
+  "upper_arm_R",
+  "forearm_R",
+  "hand_R",
+  "weapon_R",
+  "thigh_L",
+  "shin_L",
+  "foot_L",
+  "thigh_R",
+  "shin_R",
+  "foot_R",
+];
+
 /** Required skeletal / socket / hierarchy nodes for character & weapon GLBs */
 const REQUIRED_CHAR_NODES = {
-  "hero_knight.glb": [
-    "root",
-    "pelvis",
-    "spine",
-    "chest",
-    "head",
-    "cape_pin_L",
-    "cape_pin_C",
-    "cape_pin_R",
-    "upperArm_L",
-    "forearm_L",
-    "hand_L",
-    "upperArm_R",
-    "forearm_R",
-    "hand_R",
-    "weapon_socket",
-    "thigh_L",
-    "shin_L",
-    "foot_L",
-    "thigh_R",
-    "shin_R",
-    "foot_R",
-  ],
-  "boss_odran.glb": [
-    "root",
-    "pelvis",
-    "spine",
-    "chest",
-    "head",
-    "upperArm_L",
-    "forearm_L",
-    "hand_L",
-    "upperArm_R",
-    "forearm_R",
-    "hand_R",
-    "thigh_L",
-    "shin_L",
-    "thigh_R",
-    "shin_R",
-    "weapon_socket",
-  ],
-  "enemy_sentinel.glb": [
-    "root",
-    "pelvis",
-    "spine",
-    "chest",
-    "head",
-    "upperArm_L",
-    "forearm_L",
-    "hand_L",
-    "upperArm_R",
-    "forearm_R",
-    "hand_R",
-    "weapon_socket",
-    "shield_socket",
-    "thigh_L",
-    "shin_L",
-    "foot_L",
-    "thigh_R",
-    "shin_R",
-    "foot_R",
-  ],
-  "enemy_reaver.glb": [
-    "root",
-    "pelvis",
-    "spine",
-    "chest",
-    "head",
-    "upperArm_L",
-    "forearm_L",
-    "hand_L",
-    "upperArm_R",
-    "forearm_R",
-    "hand_R",
-    "weapon_socket",
-    "thigh_L",
-    "shin_L",
-    "foot_L",
-    "thigh_R",
-    "shin_R",
-    "foot_R",
-  ],
-  "enemy_wraith.glb": [
-    "root",
-    "torso",
-    "hood_head",
-    "arm_L",
-    "hand_L",
-    "arm_R",
-    "hand_R",
-    "weapon_socket",
-    "robe_tier_1",
-    "robe_tier_2",
-    "robe_tier_3",
-  ],
-  "hero_greatsword.glb": ["root", "greatsword"],
+  "hero_knight.glb": CORE_RIG_BONES,
+  "boss_odran.glb": CORE_RIG_BONES,
+  "enemy_sentinel.glb": CORE_RIG_BONES,
+  "enemy_reaver.glb": CORE_RIG_BONES,
+  "enemy_wraith.glb": [...CORE_RIG_BONES, "robe_01", "robe_02", "robe_03"],
+  "hero_greatsword.glb": ["root", "greatsword", "greatsword_runes"],
   "odran_flail.glb": ["root", "flail_staff", "flail_chain_1", "flail_chain_2", "flail_head"],
   "sentinel_halberd.glb": ["root", "halberd"],
   "sentinel_shield.glb": ["root", "shield"],
   "wraith_censer.glb": ["root", "censer"],
+};
+
+const REQUIRED_ANIM_CLIPS = {
+  "hero_knight.glb": [
+    "idle",
+    "walk",
+    "run",
+    "attack_1",
+    "attack_2",
+    "attack_3",
+    "cleave",
+    "dash",
+    "parry",
+    "hurt",
+    "death",
+  ],
+  "boss_odran.glb": [
+    "idle",
+    "walk",
+    "flail_slam",
+    "ring_cast",
+    "bell_charge",
+    "kneel_stagger",
+    "death",
+  ],
+  "enemy_sentinel.glb": ["idle", "walk", "windup", "attack", "stagger", "death"],
+  "enemy_reaver.glb": ["idle", "walk", "windup", "attack", "stagger", "death"],
+  "enemy_wraith.glb": ["idle", "float_move", "cast", "stagger", "death"],
 };
 
 // ---------------------------------------------------------------------------
@@ -468,13 +430,24 @@ function verifyAsset(category, filename) {
     }
   }
 
-  // Required skeletal / hierarchy node check for character & weapon GLBs
+  // Required skeletal / hierarchy node & animation clip check for character & weapon GLBs
   if (category === "chars") {
     const requiredNodes = REQUIRED_CHAR_NODES[filename] || [];
     const presentNames = new Set((json.nodes || []).map((n) => n.name).filter(Boolean));
     const missingNodes = requiredNodes.filter((name) => !presentNames.has(name));
     if (missingNodes.length > 0) {
       errors.push(`Missing skeletal/socket nodes: ${missingNodes.join(", ")}`);
+    }
+    const reqClips = REQUIRED_ANIM_CLIPS[filename];
+    if (reqClips) {
+      if ((json.skins?.length || 0) < 1) {
+        errors.push("Missing SkinnedMesh skin binding (json.skins empty)");
+      }
+      const presentClips = new Set((json.animations || []).map((a) => a.name).filter(Boolean));
+      const missingClips = reqClips.filter((c) => !presentClips.has(c));
+      if (missingClips.length > 0) {
+        errors.push(`Missing animation clips: ${missingClips.join(", ")}`);
+      }
     }
   }
 
@@ -551,7 +524,7 @@ console.log(
   `Sizes: arch=${(bytesByCat.arch / (1024 * 1024)).toFixed(2)} MB, ` +
     `props=${(bytesByCat.props / (1024 * 1024)).toFixed(2)} MB, ` +
     `chars=${(bytesByCat.chars / (1024 * 1024)).toFixed(2)} MB, ` +
-    `total=${(totalBytes / (1024 * 1024)).toFixed(2)} MB (limit 8.00 MB)`,
+    `total=${(totalBytes / (1024 * 1024)).toFixed(2)} MB (limit 24.00 MB)`,
 );
 
 if (checkedCount === 0) {
@@ -560,7 +533,7 @@ if (checkedCount === 0) {
 }
 if (totalBytes > MAX_BUNDLE_BYTES) {
   console.error(
-    `ERROR: Total bundle size ${(totalBytes / (1024 * 1024)).toFixed(2)} MB exceeds 8.00 MB limit.`,
+    `ERROR: Total bundle size ${(totalBytes / (1024 * 1024)).toFixed(2)} MB exceeds 24.00 MB limit.`,
   );
   process.exit(1);
 }

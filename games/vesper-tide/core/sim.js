@@ -3,7 +3,7 @@
  * 100% Pure ESM: zero DOM, window, or Three.js dependencies.
  */
 
-import { BLESSINGS, BLESSINGS_BY_ID, ENEMY_DEFS, MEDALS } from "./content.js";
+import { ENEMY_DEFS, SWORD_TIERS } from "./content.js";
 import {
   WORLD_LAYOUT,
   FLOOD_WATER_Y_COURTYARD,
@@ -19,53 +19,57 @@ export const COMBO_STEPS = [
   null,
   {
     step: 1,
-    damage: 24,
-    duration: 0.36,
-    hitAt: 0.12,
-    stagger: 16,
-    lunge: 1.0,
+    damage: 25,
+    duration: 0.38,
+    hitAt: 0.14,
+    stagger: 18,
+    lunge: 1.05,
     range: 3.35,
     arcCos: -0.15,
-    radianceGain: 12,
-    staminaCost: 14,
+    radianceGain: 14,
+    staminaCost: 13,
   },
   {
     step: 2,
-    damage: 30,
-    duration: 0.38,
-    hitAt: 0.13,
-    stagger: 20,
-    lunge: 1.2,
-    range: 3.45,
+    damage: 32,
+    duration: 0.4,
+    hitAt: 0.15,
+    stagger: 22,
+    lunge: 1.25,
+    range: 3.5,
     arcCos: -0.05,
-    radianceGain: 14,
-    staminaCost: 16,
+    radianceGain: 16,
+    staminaCost: 15,
   },
   {
     step: 3,
-    damage: 46,
-    duration: 0.48,
-    hitAt: 0.17,
-    stagger: 28,
-    lunge: 1.65,
-    range: 3.85,
+    damage: 48,
+    duration: 0.5,
+    hitAt: 0.19,
+    stagger: 32,
+    lunge: 1.75,
+    range: 3.9,
     arcCos: 0.05,
-    radianceGain: 18,
-    staminaCost: 20,
+    radianceGain: 22,
+    staminaCost: 18,
   },
 ];
 
-export const BASE_HERO_HP = 100;
+export const BASE_HERO_HP = 110;
 export const BASE_HERO_STAMINA = 100;
 export const BASE_HERO_FLASKS = 3;
 export const HERO_WALK_SPEED = 6.2;
-export const STAMINA_REGEN_PER_SEC = 26;
-export const ATTACK_STAMINA_COST = 14;
-export const DASH_STAMINA_COST = 24;
-export const GALE_DASH_STAMINA_COST = 15;
+export const STAMINA_REGEN_PER_SEC = 28;
+export const ATTACK_STAMINA_COST = 13;
+export const DASH_STAMINA_COST = 22;
 export const MAGNETISM_RANGE = 4.8;
-export const PARRY_ENEMY_RANGE = 4.4;
+export const PARRY_ENEMY_RANGE = 4.5;
 export const PARRY_ORB_RANGE = 3.6;
+
+export function getSwordSpec(hero) {
+  const idx = Math.max(0, Math.min(SWORD_TIERS.length - 1, hero?.swordTier || 0));
+  return SWORD_TIERS[idx];
+}
 
 /** Normalize seed to a non-zero 32-bit unsigned integer. */
 export function normalizeSeed(seed) {
@@ -99,14 +103,6 @@ function nextRand(state) {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
-export function hasBlessing(state, blessingId) {
-  return state.hero.blessings.includes(blessingId);
-}
-
-export function getParryWindow(state, baseWindow = 0.28) {
-  return baseWindow + (hasBlessing(state, "iron_vigil") ? 0.08 : 0);
-}
-
 function isHeroInWater(x, z, y, onRefuge) {
   if (z >= -28) {
     return y < FLOOD_WATER_Y_COURTYARD;
@@ -120,13 +116,8 @@ function isHeroInWater(x, z, y, onRefuge) {
   return y < FLOOD_WATER_Y_NAVE;
 }
 
-function buildEnemyFromSpawn(spawn, ngPlus, alreadyCleared = false) {
+function buildEnemyFromSpawn(spawn) {
   const def = ENEMY_DEFS[spawn.type];
-  const hpScale = 1 + 0.35 * ngPlus;
-  const dmgScale = 1 + 0.2 * ngPlus;
-  const maxHp = Math.round(def.hp * hpScale);
-  const damage = Math.round(def.damage * dmgScale);
-
   return {
     id: spawn.id,
     type: spawn.type,
@@ -141,27 +132,27 @@ function buildEnemyFromSpawn(spawn, ngPlus, alreadyCleared = false) {
     z: spawn.z,
     vx: 0,
     vz: 0,
-    facing: 0, // facing south (+Z) toward approaching hero
+    facing: 0,
     radius: def.radius,
     speed: def.speed,
     attackRange: def.attackRange,
     windupDur: def.windupDur,
     parryDur: def.parryDur,
     recoverDur: def.recoverDur,
-    hp: alreadyCleared ? 0 : maxHp,
-    maxHp,
-    damage,
+    hp: def.hp,
+    maxHp: def.hp,
+    damage: def.damage,
     stagger: 0,
     staggerMax: def.staggerMax,
-    alive: !alreadyCleared,
+    alive: true,
     awake: false,
-    aiState: "idle", // "idle" | "chase" | "windup" | "recover" | "staggered" | "charge_telegraph" | "charge" | "slam_windup" | "lightning_windup" | "ring_windup" | "dead"
+    aiState: "idle",
     stateTimer: 0,
     attackCooldown: 0.35,
     staggeredTimer: 0,
     riposteReady: false,
     inParryWindow: false,
-    pendingMoveKind: null, // for boss: "sweep" | "slam" | "charge" | "lightning" | "tidal_ring"
+    pendingMoveKind: null,
     sweepComboLeft: 0,
     chargeDirX: 0,
     chargeDirZ: 1,
@@ -207,70 +198,28 @@ function buildBrazier(b, lit = false) {
   };
 }
 
-function drawBlessingChoices(state, count = 3) {
-  const pool = BLESSINGS.filter((b) => !state.hero.blessings.includes(b.id));
-  if (pool.length === 0) return null;
-  const copy = pool.slice();
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(nextRand(state) * (i + 1));
-    const tmp = copy[i];
-    copy[i] = copy[j];
-    copy[j] = tmp;
-  }
-  return copy.slice(0, Math.min(count, copy.length)).map((b) => ({ ...b }));
-}
-
-export function applyBlessing(state, blessingId) {
-  const blessing = BLESSINGS_BY_ID[blessingId];
-  state.pendingBlessingChoices = null;
-  if (!blessing) {
-    return { applied: false, reason: "unknown_blessing" };
-  }
-  if (state.hero.blessings.includes(blessingId)) {
-    return { applied: false, reason: "already_owned" };
-  }
-  state.hero.blessings.push(blessingId);
-  if (blessingId === "iron_vigil") {
-    state.hero.maxHp += 35;
-    state.hero.hp = Math.min(state.hero.maxHp, state.hero.hp + 35);
-  } else if (blessingId === "vesper_chalice") {
-    state.hero.maxFlasks += 1;
-    state.hero.flasks = Math.min(state.hero.maxFlasks, state.hero.flasks + 1);
-  }
-  return { applied: true, blessing: { ...blessing } };
-}
-
-export function createGameState({ seed = 1337, mode = "odyssey", ngPlus = 0 } = {}) {
+export function createGameState({ seed = 1337 } = {}) {
   const normalizedSeed = normalizeSeed(seed);
-  const cleanMode = mode === "boss_rush" ? "boss_rush" : "odyssey";
-  const cleanNgPlus = Math.max(0, Math.floor(Number(ngPlus) || 0));
-
-  const isBossRush = cleanMode === "boss_rush";
-  const startPos = isBossRush
-    ? { x: 0, z: -84.0 }
-    : { x: WORLD_LAYOUT.heroSpawn.x, z: WORLD_LAYOUT.heroSpawn.z };
+  const startPos = { x: WORLD_LAYOUT.heroSpawn.x, z: WORLD_LAYOUT.heroSpawn.z };
 
   const startY = getFloorHeight(startPos.x, startPos.z);
   const startOnRefuge = isOnRefuge(startPos.x, startPos.z);
 
   const state = {
-    version: 1,
+    version: 2,
     seed: normalizedSeed,
     rngState: normalizedSeed,
-    mode: cleanMode,
-    ngPlus: cleanNgPlus,
-    status: "playing", // "playing" | "victory" | "defeat"
+    status: "playing",
     time: 0,
     runTime: 0,
     hitStop: 0,
     nextEntityId: 1,
     zone: getZoneForZ(startPos.z),
-    portcullisOpen: isBossRush,
+    portcullisOpen: false,
     bossLocked: false,
     bossActive: false,
     bossPhase: 1,
-    checkpointBrazierId: isBossRush ? "brazier_3" : null,
-    pendingBlessingChoices: null,
+    checkpointBrazierId: null,
     surge: {
       phase: "calm",
       progress: 0,
@@ -288,7 +237,7 @@ export function createGameState({ seed = 1337, mode = "odyssey", ngPlus = 0 } = 
       z: startPos.z,
       vx: 0,
       vz: 0,
-      facing: Math.PI, // facing north (-Z) toward cathedral & Odran
+      facing: Math.PI,
       radius: 0.55,
       hp: BASE_HERO_HP,
       maxHp: BASE_HERO_HP,
@@ -299,7 +248,7 @@ export function createGameState({ seed = 1337, mode = "odyssey", ngPlus = 0 } = 
       maxRadiance: 100,
       flasks: BASE_HERO_FLASKS,
       maxFlasks: BASE_HERO_FLASKS,
-      blessings: [],
+      swordTier: 0,
       action: "idle",
       actionTimer: 0,
       actionDuration: 0,
@@ -307,16 +256,15 @@ export function createGameState({ seed = 1337, mode = "odyssey", ngPlus = 0 } = 
       comboWindowTimer: 0,
       attackHasHit: false,
       attackId: 0,
+      attackSeq: 0,
       bufferedAttack: false,
       bufferedDash: false,
       bufferedCleave: false,
       dashCooldown: 0,
       dashDirX: 0,
       dashDirZ: -1,
-      dashEvadedThreat: false,
       invulnTimer: 0,
       poiseTimer: 0,
-      undertowEmpowerTimer: 0,
       parryFlashTimer: 0,
       parryReady: false,
       hurtTimer: 0,
@@ -324,11 +272,9 @@ export function createGameState({ seed = 1337, mode = "odyssey", ngPlus = 0 } = 
       onRefuge: startOnRefuge,
       inWater: isHeroInWater(startPos.x, startPos.z, startY, startOnRefuge),
     },
-    enemies: WORLD_LAYOUT.spawns.map((s) =>
-      buildEnemyFromSpawn(s, cleanNgPlus, isBossRush && !s.isBoss),
-    ),
+    enemies: WORLD_LAYOUT.spawns.map((s) => buildEnemyFromSpawn(s)),
     destructibles: WORLD_LAYOUT.destructibles.map(buildDestructible),
-    braziers: WORLD_LAYOUT.braziers.map((b) => buildBrazier(b, isBossRush)),
+    braziers: WORLD_LAYOUT.braziers.map((b) => buildBrazier(b, false)),
     projectiles: [],
     hazards: [],
     cleaveWaves: [],
@@ -346,51 +292,11 @@ export function createGameState({ seed = 1337, mode = "odyssey", ngPlus = 0 } = 
       damageDealt: 0,
       damageTaken: 0,
       bossDamageTaken: 0,
-      bossAttemptDamageTaken: 0,
       deaths: 0,
     },
-    medals: [],
   };
 
-  if (isBossRush) {
-    // Grant 2 deterministic starter Tide Blessings in Boss Rush
-    const starterPool = BLESSINGS.slice();
-    for (let i = starterPool.length - 1; i > 0; i--) {
-      const j = Math.floor(nextRand(state) * (i + 1));
-      const tmp = starterPool[i];
-      starterPool[i] = starterPool[j];
-      starterPool[j] = tmp;
-    }
-    applyBlessing(state, starterPool[0].id);
-    applyBlessing(state, starterPool[1].id);
-    state.hero.hp = state.hero.maxHp;
-    state.hero.flasks = state.hero.maxFlasks;
-  }
-
   return state;
-}
-
-export function evalMedals(state) {
-  const earned = [];
-  if (state.status === "victory") {
-    earned.push("cathedral_cleansed");
-  }
-  if (state.stats.parries >= 5) {
-    earned.push("storm_parry_master");
-  }
-  if (state.stats.pillarsBroken >= 4) {
-    earned.push("iconoclast");
-  }
-  if (state.status === "victory" && state.stats.bossAttemptDamageTaken === 0) {
-    earned.push("untouched_vespers");
-  }
-  if (state.status === "victory" && state.runTime < 240) {
-    earned.push("speed_pilgrim");
-  }
-  if (state.status === "victory" && state.ngPlus >= 1) {
-    earned.push("abyssal_ascendant");
-  }
-  return earned.filter((id) => MEDALS.some((m) => m.id === id));
 }
 
 export function respawnAtCheckpoint(state) {
@@ -424,7 +330,6 @@ export function respawnAtCheckpoint(state) {
   hero.dashCooldown = 0;
   hero.invulnTimer = 0.5;
   hero.poiseTimer = 0;
-  hero.undertowEmpowerTimer = 0;
   hero.parryFlashTimer = 0;
   hero.parryReady = false;
   hero.hurtTimer = 0;
@@ -436,14 +341,11 @@ export function respawnAtCheckpoint(state) {
   state.bossLocked = false;
   state.bossActive = false;
   state.bossPhase = 1;
-  state.pendingBlessingChoices = null;
   state.projectiles = [];
   state.hazards = [];
   state.cleaveWaves = [];
   state.zone = getZoneForZ(hero.z);
-  state.stats.bossAttemptDamageTaken = 0;
 
-  // Reset enemies from unlit/active zones forward
   const cpOrder =
     state.checkpointBrazierId === "brazier_3"
       ? 3
@@ -460,7 +362,7 @@ export function respawnAtCheckpoint(state) {
     if (!spawnDef) continue;
     const zOrd = zoneOrder[spawnDef.zone] || 1;
     if (zOrd > cpOrder || (cpOrder === 3 && cur.isBoss)) {
-      state.enemies[i] = buildEnemyFromSpawn(spawnDef, state.ngPlus, false);
+      state.enemies[i] = buildEnemyFromSpawn(spawnDef);
     }
   }
 
@@ -481,18 +383,16 @@ export function serializeRun(state) {
 }
 
 export function deserializeRun(data) {
-  if (!data || typeof data !== "object") {
+  if (!data || typeof data !== "object" || data.version !== 2) {
     throw new Error("Invalid Vesper Tide save data");
   }
   const cloned = JSON.parse(JSON.stringify(data));
-  // Ensure critical fields exist cleanly
   if (typeof cloned.rngState !== "number") {
     cloned.rngState = normalizeSeed(cloned.seed);
   }
   if (!Array.isArray(cloned.projectiles)) cloned.projectiles = [];
   if (!Array.isArray(cloned.hazards)) cloned.hazards = [];
   if (!Array.isArray(cloned.cleaveWaves)) cloned.cleaveWaves = [];
-  if (!Array.isArray(cloned.medals)) cloned.medals = [];
   return cloned;
 }
 
@@ -564,10 +464,6 @@ function hurtHero(state, rawDmg, source, events, knockX = 0, knockZ = 0) {
   const h = state.hero;
   if (state.status !== "playing") return false;
   if (h.invulnTimer > 0) {
-    if (h.action === "dash" && hasBlessing(state, "undertow_step") && !h.dashEvadedThreat) {
-      h.dashEvadedThreat = true;
-      h.undertowEmpowerTimer = 4.0;
-    }
     return false;
   }
 
@@ -583,7 +479,6 @@ function hurtHero(state, rawDmg, source, events, knockX = 0, knockZ = 0) {
     source === "boss_ring"
   ) {
     state.stats.bossDamageTaken += dmg;
-    state.stats.bossAttemptDamageTaken += dmg;
   }
 
   h.invulnTimer = Math.max(h.invulnTimer, 0.25);
@@ -633,11 +528,6 @@ function handleEnemyDeath(state, e, events) {
   e.inParryWindow = false;
   state.stats.kills += 1;
 
-  if (hasBlessing(state, "bells_grace")) {
-    healHero(state.hero, 12);
-    gainRadiance(state.hero, 25);
-  }
-
   events.push({
     type: "enemy_died",
     time: state.time,
@@ -654,12 +544,10 @@ function handleEnemyDeath(state, e, events) {
     state.bossActive = false;
     state.projectiles = [];
     state.hazards = [];
-    state.medals = evalMedals(state);
     events.push({
       type: "victory",
       time: state.time,
       runTime: state.runTime,
-      medals: state.medals.slice(),
       stats: { ...state.stats },
     });
   }
@@ -703,13 +591,8 @@ function damageEnemy(state, e, rawDmg, staggerAmount, source, events, allowRipos
     isRiposte = true;
     state.stats.ripostes += 1;
     state.hitStop = Math.max(state.hitStop, 0.08);
-    // Non-pillar staggers end shortly after the Critical Riposte strike
     if (e.staggeredTimer < 2.9) {
       e.staggeredTimer = Math.min(e.staggeredTimer, 0.35);
-    }
-    if (hasBlessing(state, "bells_grace")) {
-      healHero(state.hero, 12);
-      gainRadiance(state.hero, 25);
     }
   }
 
@@ -874,7 +757,7 @@ function updateParryWindows(state) {
       e.aiState === "windup" && (!e.isBoss || e.pendingMoveKind === "sweep");
     if (!isParryableWindup) continue;
 
-    const enemyWindow = getParryWindow(state, e.parryDur || parryWindowBase);
+    const enemyWindow = e.parryDur || parryWindowBase;
     const maxDist = e.isBoss ? PARRY_ENEMY_RANGE + 0.35 : PARRY_ENEMY_RANGE;
     const dist = Math.hypot(e.x - h.x, e.z - h.z);
     if (e.stateTimer <= enemyWindow && dist <= maxDist) {
@@ -894,7 +777,7 @@ function updateParryWindows(state) {
     }
   }
 
-  // Viaduct tidal surge Wave Parry window (0.15s peak before/at crest, widened by iron_vigil)
+  // Viaduct tidal surge Wave Parry window
   state.surge.inParryWindow = false;
   if (
     state.surge.phase === "washing" &&
@@ -904,10 +787,9 @@ function updateParryWindows(state) {
     h.z <= -36 &&
     !h.onRefuge
   ) {
-    const waveSpeed = 16 / 2.4; // 6.67 m/s
-    const extraTime = hasBlessing(state, "iron_vigil") ? 0.08 : 0;
-    const leadDist = waveSpeed * (0.15 + extraTime) + 0.35; // ~1.35m..1.9m ahead
-    const delta = h.x - state.surge.waveX; // positive when wave approaching from west (-x)
+    const waveSpeed = 16 / 2.4;
+    const leadDist = waveSpeed * 0.16 + 0.35;
+    const delta = h.x - state.surge.waveX;
     if ((delta >= -0.6 && delta <= leadDist) || Math.abs(delta) <= 1.15) {
       state.surge.inParryWindow = true;
       ready = true;
@@ -953,24 +835,6 @@ function executeStormParry(state, events) {
     const primary = parriedEnemies[0];
     const u = safeUnit(primary.x - h.x, primary.z - h.z, 0, -1);
     h.facing = Math.atan2(u.x, u.z);
-
-    if (hasBlessing(state, "mirror_riposte")) {
-      for (let i = 0; i < state.enemies.length; i++) {
-        const other = state.enemies[i];
-        if (!other.alive) continue;
-        if (Math.hypot(other.x - h.x, other.z - h.z) <= 5.0) {
-          damageEnemy(
-            state,
-            other,
-            38,
-            Math.round(other.staggerMax * 1.7),
-            "mirror_riposte",
-            events,
-            false,
-          );
-        }
-      }
-    }
   }
 
   if (parriedOrbs.length > 0) {
@@ -1011,15 +875,15 @@ function executeStormParry(state, events) {
 
   if (!triggered) return false;
 
-  h.invulnTimer = Math.max(h.invulnTimer, 0.25);
+  h.invulnTimer = Math.max(h.invulnTimer, 0.28);
   state.hitStop = Math.max(state.hitStop, 0.13);
-  gainRadiance(h, isWaveParry ? 50 : 35);
-  h.stamina = Math.min(h.maxStamina, h.stamina + 30);
+  gainRadiance(h, isWaveParry ? 50 : 38);
+  h.stamina = Math.min(h.maxStamina, h.stamina + 34);
   h.staminaRegenDelay = 0;
   h.action = "parry";
   h.actionTimer = 0;
-  h.actionDuration = 0.2;
-  h.parryFlashTimer = 0.35;
+  h.actionDuration = 0.34;
+  h.parryFlashTimer = 0.4;
   h.parryReady = false;
   state.stats.parries += 1;
 
@@ -1042,13 +906,14 @@ function startAttackStep(state, stepNum, moveX, moveZ) {
   const cost = spec ? spec.staminaCost : ATTACK_STAMINA_COST;
   if (h.stamina < cost) return false;
   h.stamina = Math.max(0, h.stamina - cost);
-  h.staminaRegenDelay = 0.42;
+  h.staminaRegenDelay = 0.38;
   h.comboStep = stepNum;
   h.action = "attack";
   h.actionTimer = 0;
   h.actionDuration = spec.duration;
   h.attackHasHit = false;
   h.attackId += 1;
+  h.attackSeq += 1;
   h.comboWindowTimer = 0;
   h.bufferedAttack = false;
 
@@ -1093,6 +958,7 @@ function resolveHeroMeleeHit(state, events) {
   const spec = COMBO_STEPS[h.comboStep];
   if (!spec) return;
 
+  const sword = getSwordSpec(h);
   const fx = Math.sin(h.facing);
   const fz = Math.cos(h.facing);
 
@@ -1100,14 +966,12 @@ function resolveHeroMeleeHit(state, events) {
     type: "slash",
     time: state.time,
     step: h.comboStep,
+    swordTier: h.swordTier,
     x: h.x,
     z: h.z,
     facing: h.facing,
   });
 
-  const hasTempest = h.comboStep === 3 && hasBlessing(state, "tempest_edge");
-  const empowerMult = h.undertowEmpowerTimer > 0 ? 1.4 : 1.0;
-  let consumedEmpower = false;
   const hitPrimaryIds = new Set();
   let hitAnyEnemy = false;
 
@@ -1128,28 +992,20 @@ function resolveHeroMeleeHit(state, events) {
     e.lastHitByAttackId = h.attackId;
     hitPrimaryIds.add(e.id);
     hitAnyEnemy = true;
-    consumedEmpower = true;
 
-    let dmg = spec.damage * empowerMult;
-    if (hasTempest) {
-      dmg *= 1.45;
-    }
+    const dmg = spec.damage * sword.dmgMult;
     damageEnemy(state, e, dmg, spec.stagger, `sword_combo_${h.comboStep}`, events, true);
     gainRadiance(h, spec.radianceGain);
   }
 
-  if (consumedEmpower) {
-    h.undertowEmpowerTimer = 0;
-  }
-
-  if (hasTempest && hitAnyEnemy) {
+  // Tempered sword combo finisher unleashes storm lightning arc from Tier 2 onward
+  if (h.comboStep === 3 && sword.comboLightning && hitAnyEnemy) {
     const arcTargets = [];
     for (let i = 0; i < state.enemies.length; i++) {
       const other = state.enemies[i];
-      if (!other.alive) continue;
-      if (hitPrimaryIds.has(other.id)) continue;
+      if (!other.alive || hitPrimaryIds.has(other.id)) continue;
       if (Math.hypot(other.x - h.x, other.z - h.z) <= 5.5) {
-        damageEnemy(state, other, 22, 18, "tempest_lightning", events, false);
+        damageEnemy(state, other, 24, 18, "tempest_lightning", events, false);
         arcTargets.push({ id: other.id, x: other.x, z: other.z });
       }
     }
@@ -1162,8 +1018,8 @@ function resolveHeroMeleeHit(state, events) {
     });
   }
 
-  // Hit destructibles in melee arc
-  const destDmg = spec.damage * (hasBlessing(state, "breakers_weight") ? 1.5 : 1.0);
+  // Hit destructibles in melee arc (heavy greatsword impact shatters structures along slash direction)
+  const destDmg = spec.damage * sword.dmgMult * 1.15;
   for (let i = 0; i < state.destructibles.length; i++) {
     const d = state.destructibles[i];
     if (!d.intact) continue;
@@ -1171,10 +1027,10 @@ function resolveHeroMeleeHit(state, events) {
     const dx = d.x - h.x;
     const dz = d.z - h.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > spec.range + d.radius * 0.5) continue;
+    if (dist > spec.range + d.radius * 0.6) continue;
     const u = safeUnit(dx, dz, fx, fz);
     const dot = u.x * fx + u.z * fz;
-    if (dist > 1.65 && dot < spec.arcCos) continue;
+    if (dist > 1.75 && dot < spec.arcCos) continue;
     d.lastHitByAttackId = h.attackId;
     damageDestructible(state, d, destDmg, u.x, u.z, events, false);
   }
@@ -1184,13 +1040,14 @@ function triggerCleave(state, moveX, moveZ, events) {
   const h = state.hero;
   if (h.radiance < 100) return false;
 
+  const sword = getSwordSpec(h);
   h.radiance = 0;
   state.stats.cleavesUsed += 1;
   h.action = "cleave";
   h.actionTimer = 0;
-  h.actionDuration = 0.36;
-  h.poiseTimer = Math.max(h.poiseTimer, 0.4);
-  h.invulnTimer = Math.max(h.invulnTimer, 0.22);
+  h.actionDuration = 0.56;
+  h.poiseTimer = Math.max(h.poiseTimer, 0.55);
+  h.invulnTimer = Math.max(h.invulnTimer, 0.28);
   h.bufferedCleave = false;
 
   if (Math.hypot(moveX, moveZ) > 0.15) {
@@ -1214,26 +1071,20 @@ function triggerCleave(state, moveX, moveZ, events) {
     }
   }
 
-  const twin = hasBlessing(state, "tidecaller");
-  const angles = twin ? [h.facing - 0.18, h.facing + 0.18] : [h.facing];
-  const waveSpeed = 26.0;
-  const maxDist = 12.0;
-
-  for (const ang of angles) {
-    state.cleaveWaves.push({
-      id: `cleave_${++state.nextEntityId}`,
-      x: h.x + Math.sin(ang) * 0.8,
-      z: h.z + Math.cos(ang) * 0.8,
-      dirX: Math.sin(ang),
-      dirZ: Math.cos(ang),
-      speed: waveSpeed,
-      traveled: 0,
-      maxDist,
-      radius: 1.65,
-      hitEnemyIds: [],
-      hitDestIds: [],
-    });
-  }
+  state.cleaveWaves.push({
+    id: `cleave_${++state.nextEntityId}`,
+    x: h.x + Math.sin(h.facing) * 0.8,
+    z: h.z + Math.cos(h.facing) * 0.8,
+    dirX: Math.sin(h.facing),
+    dirZ: Math.cos(h.facing),
+    speed: 26.0,
+    traveled: 0,
+    maxDist: 13.0,
+    radius: sword.cleaveRadius,
+    damage: sword.cleaveDmg,
+    hitEnemyIds: [],
+    hitDestIds: [],
+  });
 
   events.push({
     type: "cleave_wave",
@@ -1241,7 +1092,7 @@ function triggerCleave(state, moveX, moveZ, events) {
     x: h.x,
     z: h.z,
     facing: h.facing,
-    twin,
+    swordTier: h.swordTier,
   });
 
   return true;
@@ -1249,18 +1100,15 @@ function triggerCleave(state, moveX, moveZ, events) {
 
 function triggerDash(state, moveX, moveZ, events) {
   const h = state.hero;
-  const hasGale = hasBlessing(state, "gale_mantle");
-  const cost = hasGale ? GALE_DASH_STAMINA_COST : DASH_STAMINA_COST;
-  if (h.dashCooldown > 0 || h.action === "dash" || h.stamina < cost) return false;
+  if (h.dashCooldown > 0 || h.action === "dash" || h.stamina < DASH_STAMINA_COST) return false;
 
-  h.stamina = Math.max(0, h.stamina - cost);
+  h.stamina = Math.max(0, h.stamina - DASH_STAMINA_COST);
   h.staminaRegenDelay = 0.25;
   h.action = "dash";
   h.actionTimer = 0;
-  h.actionDuration = 0.24;
-  h.dashCooldown = hasGale ? 0.34 : 0.42;
-  h.invulnTimer = Math.max(h.invulnTimer, 0.26);
-  h.dashEvadedThreat = false;
+  h.actionDuration = 0.3;
+  h.dashCooldown = 0.4;
+  h.invulnTimer = Math.max(h.invulnTimer, 0.3);
   h.bufferedDash = false;
 
   if (Math.hypot(moveX, moveZ) > 0.15) {
@@ -1273,16 +1121,6 @@ function triggerDash(state, moveX, moveZ, events) {
   }
   h.facing = Math.atan2(h.dashDirX, h.dashDirZ);
 
-  if (hasGale) {
-    for (let i = 0; i < state.enemies.length; i++) {
-      const e = state.enemies[i];
-      if (!e.alive) continue;
-      if (Math.hypot(e.x - h.x, e.z - h.z) <= 2.4 + e.radius) {
-        damageEnemy(state, e, 12, 10, "gale_embers", events, false);
-      }
-    }
-  }
-
   events.push({
     type: "dash",
     time: state.time,
@@ -1290,7 +1128,6 @@ function triggerDash(state, moveX, moveZ, events) {
     z: h.z,
     dirX: h.dashDirX,
     dirZ: h.dashDirZ,
-    gale: hasGale,
   });
   return true;
 }
@@ -1300,13 +1137,9 @@ function triggerFlask(state, events) {
   if (h.flasks <= 0 || h.action === "flask") return false;
   h.flasks -= 1;
   state.stats.flasksUsed += 1;
-  const hasChalice = hasBlessing(state, "vesper_chalice");
-  const mult = hasChalice ? 1.3 : 1.0;
-  const healAmt = Math.round(h.maxHp * 0.45 * mult);
+  const healAmt = Math.round(h.maxHp * 0.5);
   const actual = healHero(h, healAmt);
-  if (hasChalice) {
-    h.poiseTimer = Math.max(h.poiseTimer, 2.0);
-  }
+  h.poiseTimer = Math.max(h.poiseTimer, 0.8);
   h.action = "flask";
   h.actionTimer = 0;
   h.actionDuration = 0.28;
@@ -1317,7 +1150,6 @@ function triggerFlask(state, events) {
     heal: actual,
     rawHeal: healAmt,
     flasksRemaining: h.flasks,
-    poiseShield: hasChalice,
   });
   return true;
 }
@@ -1329,7 +1161,6 @@ function checkBraziersAndPortcullis(state, kindlePressed, events) {
     .every((e) => !e.alive);
   const viaductCleared = state.enemies.filter((e) => e.zone === "viaduct").every((e) => !e.alive);
 
-  // Portcullis unlocks when viaduct foes cleared & hero reaches z < -70 (or brazier_2 lit)
   if (!state.portcullisOpen && viaductCleared && h.z < -70) {
     state.portcullisOpen = true;
     events.push({
@@ -1344,25 +1175,27 @@ function checkBraziersAndPortcullis(state, kindlePressed, events) {
     const b = state.braziers[i];
     if (b.lit) continue;
     const dist = Math.hypot(h.x - b.x, h.z - b.z);
-    if (dist > 3.0) continue;
+    if (dist > 3.2) continue;
 
     let safeToKindle = true;
     if (b.id === "brazier_1") safeToKindle = courtyardCleared;
     else if (b.id === "brazier_2") safeToKindle = viaductCleared;
-    else if (b.id === "brazier_3") safeToKindle = true;
 
     if (!safeToKindle) continue;
 
-    // Auto-kindle on proximity (or explicit input.kindle)
-    if (dist <= 3.0 || kindlePressed) {
+    if (dist <= 3.2 || kindlePressed) {
       b.lit = true;
       h.hp = h.maxHp;
       h.stamina = h.maxStamina;
       h.flasks = h.maxFlasks;
       state.checkpointBrazierId = b.id;
 
-      const choices = drawBlessingChoices(state, 3);
-      state.pendingBlessingChoices = choices;
+      // Diegetic Sanctuary Sword Evolution — no menu pause!
+      const nextTier = Math.min(SWORD_TIERS.length - 1, simLitCount(state.braziers));
+      if (nextTier > h.swordTier) {
+        h.swordTier = nextTier;
+      }
+      const swordSpec = getSwordSpec(h);
 
       events.push({
         type: "brazier_kindled",
@@ -1371,7 +1204,8 @@ function checkBraziersAndPortcullis(state, kindlePressed, events) {
         zone: b.zone,
         x: b.x,
         z: b.z,
-        choices: choices ? choices.map((c) => c.id) : [],
+        swordTier: h.swordTier,
+        swordName: swordSpec.name,
       });
 
       if (b.id === "brazier_2" && !state.portcullisOpen) {
@@ -1388,6 +1222,14 @@ function checkBraziersAndPortcullis(state, kindlePressed, events) {
   }
 }
 
+function simLitCount(braziers) {
+  let n = 0;
+  for (let i = 0; i < braziers.length; i++) {
+    if (braziers[i].lit) n += 1;
+  }
+  return n;
+}
+
 function updateCleaveWaves(state, dt, events) {
   const remaining = [];
   for (let i = 0; i < state.cleaveWaves.length; i++) {
@@ -1402,21 +1244,16 @@ function updateCleaveWaves(state, dt, events) {
       if (!e.alive || w.hitEnemyIds.includes(e.id)) continue;
       if (Math.hypot(e.x - w.x, e.z - w.z) <= w.radius + e.radius) {
         w.hitEnemyIds.push(e.id);
-        let dmg = 68;
-        if (hasBlessing(state, "breakers_weight") && e.staggeredTimer > 0) {
-          dmg *= 1.5;
-        }
-        damageEnemy(state, e, dmg, 75, "cleave", events, false);
+        damageEnemy(state, e, w.damage || 75, 80, "cleave", events, false);
       }
     }
 
     for (let j = 0; j < state.destructibles.length; j++) {
       const d = state.destructibles[j];
       if (!d.intact || w.hitDestIds.includes(d.id)) continue;
-      if (Math.hypot(d.x - w.x, d.z - w.z) <= w.radius + d.radius * 0.6) {
+      if (Math.hypot(d.x - w.x, d.z - w.z) <= w.radius + d.radius * 0.65) {
         w.hitDestIds.push(d.id);
-        const dmg = d.kind === "pillar" && hasBlessing(state, "breakers_weight") ? 999 : 68;
-        damageDestructible(state, d, dmg, w.dirX, w.dirZ, events, false);
+        damageDestructible(state, d, w.damage || 85, w.dirX, w.dirZ, events, false);
       }
     }
 
@@ -2017,10 +1854,6 @@ function updateViaductSurge(state, events) {
     if (evald.waveX >= h.x - 0.35 && Math.abs(evald.waveX - h.x) <= 2.0) {
       if (h.invulnTimer > 0) {
         state.surge.hitThisCycle = true;
-        if (h.action === "dash" && hasBlessing(state, "undertow_step") && !h.dashEvadedThreat) {
-          h.dashEvadedThreat = true;
-          h.undertowEmpowerTimer = 4.0;
-        }
       } else {
         state.surge.hitThisCycle = true;
         events.push({
@@ -2040,23 +1873,7 @@ function updateViaductSurge(state, events) {
 function stepSub(state, input, dt, isFirstSub, events) {
   const h = state.hero;
 
-  if (isFirstSub && input.pickBlessingId) {
-    const res = applyBlessing(state, input.pickBlessingId);
-    if (res.applied) {
-      events.push({
-        type: "blessing_picked",
-        time: state.time,
-        blessingId: input.pickBlessingId,
-      });
-    }
-  }
-
   if (state.status !== "playing") {
-    return;
-  }
-
-  // Pause active combat & hazards while player inspects the 3-card blessing draft
-  if (state.pendingBlessingChoices && state.pendingBlessingChoices.length > 0) {
     return;
   }
 
@@ -2082,7 +1899,6 @@ function stepSub(state, input, dt, isFirstSub, events) {
   // Decay hero timers
   h.invulnTimer = Math.max(0, h.invulnTimer - dt);
   h.poiseTimer = Math.max(0, h.poiseTimer - dt);
-  h.undertowEmpowerTimer = Math.max(0, h.undertowEmpowerTimer - dt);
   h.parryFlashTimer = Math.max(0, h.parryFlashTimer - dt);
   h.hurtTimer = Math.max(0, h.hurtTimer - dt);
   h.dashCooldown = Math.max(0, h.dashCooldown - dt);
@@ -2155,8 +1971,7 @@ function stepSub(state, input, dt, isFirstSub, events) {
   // 3. Advance hero state & locomotion
   if (h.action === "dash") {
     h.actionTimer += dt;
-    const hasGale = hasBlessing(state, "gale_mantle");
-    const dashSpeed = (hasGale ? 5.25 : 4.2) / h.actionDuration;
+    const dashSpeed = 4.5 / h.actionDuration;
     h.vx = h.dashDirX * dashSpeed;
     h.vz = h.dashDirZ * dashSpeed;
     h.x += h.vx * dt;

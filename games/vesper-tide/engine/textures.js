@@ -1,8 +1,19 @@
 import * as THREE from "../vendor/three.module.min.js";
 
-const TEX_SIZE = 512;
-const MASK = TEX_SIZE - 1;
+let TEX_SIZE = 1024;
+let MASK = TEX_SIZE - 1;
+let ANISO = 8;
 const textureCache = new Map();
+
+export function initTextures({ resolution = 1024, anisotropy = 8 } = {}) {
+  const next = resolution >= 1024 ? 1024 : 512;
+  if (next !== TEX_SIZE) {
+    textureCache.clear();
+  }
+  TEX_SIZE = next;
+  MASK = TEX_SIZE - 1;
+  ANISO = Math.max(1, anisotropy || 4);
+}
 
 // Fast deterministic periodic hash for tileable 2D value noise
 function hash2(ix, iy, seed) {
@@ -113,7 +124,7 @@ function wrapTexture(canvas, isSRGB = false) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = ANISO;
   tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
@@ -123,12 +134,13 @@ function clampByte(v) {
   return v < 0 ? 0 : v > 255 ? 255 : v | 0;
 }
 
-// Generate tangent-space normalMap from periodic 512x512 heightfield using 3x3 Sobel
+// Generate tangent-space normalMap from periodic heightfield using 3x3 Sobel
 function buildNormalCanvas(heightField, strength = 3.2) {
   const canvas = makeCanvas();
   const ctx = canvas.getContext("2d");
   const img = ctx.createImageData(TEX_SIZE, TEX_SIZE);
   const data = img.data;
+  const gradScale = strength * (512 / TEX_SIZE);
 
   for (let y = 0; y < TEX_SIZE; y++) {
     const ym = (y - 1) & MASK;
@@ -154,8 +166,8 @@ function buildNormalCanvas(heightField, strength = 3.2) {
       const gx = tr + 2 * mr + br - (tl + 2 * ml + bl);
       const gy = bl + 2 * bc + br - (tl + 2 * tc + tr);
 
-      let nx = -gx * strength;
-      let ny = gy * strength;
+      let nx = -gx * gradScale;
+      let ny = gy * gradScale;
       let nz = 1.0;
       const invLen = 1.0 / Math.hypot(nx, ny, nz);
       nx *= invLen;
@@ -176,14 +188,15 @@ function buildNormalCanvas(heightField, strength = 3.2) {
 
 // Helper to create masonry ashlar block height + mortar mask (tileable)
 function sampleAshlar(x, y, rows = 6, cols = 3, warp = 0) {
+  const s = TEX_SIZE / 512;
   const rowH = TEX_SIZE / rows;
   const colW = TEX_SIZE / cols;
-  const wy = (y + warp * 8 + TEX_SIZE) % TEX_SIZE;
+  const wy = (y + warp * 8 * s + TEX_SIZE) % TEX_SIZE;
   const row = Math.floor(wy / rowH);
   const localY = (wy % rowH) / rowH;
 
   const stagger = (row % 2) * (colW * 0.5);
-  const wx = (x + stagger + warp * 8 + TEX_SIZE) % TEX_SIZE;
+  const wx = (x + stagger + warp * 8 * s + TEX_SIZE) % TEX_SIZE;
   const col = Math.floor(wx / colW);
   const localX = (wx % colW) / colW;
 
@@ -191,8 +204,10 @@ function sampleAshlar(x, y, rows = 6, cols = 3, warp = 0) {
   const edgeY = Math.min(localY, 1 - localY) * rowH;
   const edgeDist = Math.min(edgeX, edgeY);
 
-  const mortar = edgeDist < 3.6 ? 1 - edgeDist / 3.6 : 0;
-  const bevel = edgeDist < 10 ? Math.min(1, edgeDist / 10) : 1;
+  const mortarW = 3.6 * s;
+  const bevelW = 10 * s;
+  const mortar = edgeDist < mortarW ? 1 - edgeDist / mortarW : 0;
+  const bevel = edgeDist < bevelW ? Math.min(1, edgeDist / bevelW) : 1;
   const blockTint = hash2(col, row, 409) * 0.16 - 0.08;
   return { mortar, bevel, blockTint, row, col };
 }
@@ -268,8 +283,9 @@ function buildStoneMaterial(kind) {
         b = 98 * shade;
         rough = 128 - puddle * 88 + blk.mortar * 35;
       } else if (kind === "stone_carved") {
-        const u = (x % 128) / 128;
-        const v = (y % 128) / 128;
+        const carveCell = TEX_SIZE / 4;
+        const u = (x % carveCell) / carveCell;
+        const v = (y % carveCell) / carveCell;
         const cx = Math.abs(u - 0.5) * 2;
         const cy = Math.abs(v - 0.5) * 2;
         const radial = Math.hypot(cx, cy);
@@ -299,6 +315,16 @@ function buildStoneMaterial(kind) {
         emR = 32 * crackMask;
         emG = 158 * crackMask;
         emB = 255 * crackMask;
+      } else if (kind === "stone_fracture_inner") {
+        // Freshly cleft pale crystalline granite interior with rough fracture planes
+        const cleavage = Math.abs(fbmA * 2 - 1) * 0.55 + Math.abs(fbmB * 2 - 1) * 0.45;
+        const speck = hash2(x, y, 913) > 0.78 ? 0.18 : 0.0;
+        h = cleavage * 0.78 + fbmB * 0.22;
+        const shade = 0.74 + h * 0.4 + speck;
+        r = 132 * shade;
+        g = 140 * shade;
+        b = 154 * shade;
+        rough = 228 - speck * 45;
       } else if (kind === "marble_pale") {
         const veinPhase = (x / TEX_SIZE) * Math.PI * 4 + (y / TEX_SIZE) * Math.PI * 2 + fbmA * 5.2;
         const vein = Math.pow(1 - Math.abs(Math.sin(veinPhase)), 4.5);
@@ -359,10 +385,11 @@ function buildStoneMaterial(kind) {
 }
 
 function buildMetalOrWoodMaterial(kind) {
-  const isWood = kind === "wood_wet";
+  const isWood = kind === "wood_wet" || kind === "wood_splinter_inner";
   const isCloth = kind === "cloth_crimson" || kind === "cloth_wraith";
+  const s = TEX_SIZE / 512;
   const n1 = isWood
-    ? buildTileableFbmField(4, 4, 211, 1, 4)
+    ? buildTileableFbmField(4, 4, 211 + kind.length, 1, 4)
     : isCloth
       ? buildTileableFbmField(8, 4, 307, 2, 2)
       : buildTileableFbmField(6, 4, 151 + kind.length * 11, 1, 2);
@@ -397,6 +424,20 @@ function buildMetalOrWoodMaterial(kind) {
         g = 66 * shade;
         b = 78 * shade;
         rough = 104 + (1 - hammer) * 58;
+      } else if (kind === "chainmail_dark") {
+        // Dense interlocking mail ring weave + metallic micro-speckle
+        const cell = 12 * s;
+        const rowShift = Math.floor(y / cell) % 2 ? cell * 0.5 : 0;
+        const cx = ((x + rowShift) % cell) / cell - 0.5;
+        const cy = (y % cell) / cell - 0.5;
+        const rad = Math.hypot(cx, cy);
+        const ring = Math.exp(-Math.pow((rad - 0.34) * 7.5, 2));
+        h = 0.22 + 0.68 * ring + 0.1 * f2;
+        const shade = 0.65 + ring * 0.55 + f1 * 0.15;
+        r = 64 * shade;
+        g = 72 * shade;
+        b = 88 * shade;
+        rough = 92 + (1 - ring) * 85;
       } else if (kind === "bronze_gilt") {
         const verdigris = Math.max(0, (f1 - 0.68) * 3.1);
         h = f1 * 0.5 + f2 * 0.5;
@@ -405,40 +446,59 @@ function buildMetalOrWoodMaterial(kind) {
         g = 138 * shade * (1 - verdigris) + 132 * verdigris;
         b = 68 * shade * (1 - verdigris) + 114 * verdigris;
         rough = 74 + f1 * 48 + verdigris * 95;
+      } else if (kind === "bronze_inner") {
+        const grain = Math.pow(f2, 1.3);
+        h = 0.4 * f1 + 0.6 * grain;
+        const shade = 0.85 + h * 0.35;
+        r = 212 * shade;
+        g = 166 * shade;
+        b = 88 * shade;
+        rough = 82 + (1 - grain) * 44;
       } else if (kind === "armor_silver" || kind === "armor_dark" || kind === "armor_gold") {
-        const brush = Math.sin((y / TEX_SIZE) * Math.PI * 64 + f2 * 3.0) * 0.5 + 0.5;
-        h = 0.65 * brush + 0.35 * f1;
-        const shade = 0.8 + h * 0.32;
+        const micro = Math.sin((y / TEX_SIZE) * Math.PI * 16 + f1 * 6.0) * 0.5 + 0.5;
+        const pat = f1 * 0.65 + f2 * 0.35;
+        h = 0.5 + (pat - 0.5) * 0.24 + (micro - 0.5) * 0.08;
+        const shade = 0.86 + pat * 0.22;
         if (kind === "armor_silver") {
-          r = 198 * shade;
+          r = 196 * shade;
           g = 208 * shade;
-          b = 224 * shade;
-          rough = 54 + (1 - brush) * 44;
+          b = 226 * shade;
+          rough = 58 + (1 - pat) * 42;
         } else if (kind === "armor_dark") {
-          r = 64 * shade;
-          g = 72 * shade;
-          b = 90 * shade;
-          rough = 84 + (1 - brush) * 52;
-        } else {
-          r = 226 * shade;
-          g = 182 * shade;
+          r = 56 * shade;
+          g = 66 * shade;
           b = 84 * shade;
-          rough = 52 + (1 - brush) * 42;
+          rough = 82 + (1 - pat) * 46;
+        } else {
+          r = 224 * shade;
+          g = 178 * shade;
+          b = 78 * shade;
+          rough = 50 + (1 - pat) * 38;
         }
-      } else if (kind === "wood_wet") {
+      } else if (kind === "wood_wet" || kind === "wood_splinter_inner") {
         const plankW = TEX_SIZE / 4;
         const px = x % plankW;
         const plankIdx = Math.floor(x / plankW);
-        const seam = Math.min(px, plankW - px) < 3.5 ? 1 : 0;
-        const grain = Math.sin((x / 9 + f1 * 8) * Math.PI) * 0.5 + 0.5;
-        h = grain * 0.65 + f2 * 0.35 - seam * 0.65;
-        const shade = 0.72 + (plankIdx % 2) * 0.08 + grain * 0.28 - seam * 0.45;
-        r = 74 * shade;
-        g = 52 * shade;
-        b = 36 * shade;
-        rough = 135 - grain * 36 + seam * 70;
+        const seam = Math.min(px, plankW - px) < 3.5 * s ? 1 : 0;
+        const grain = Math.sin((x / (9 * s) + f1 * 8) * Math.PI) * 0.5 + 0.5;
+        h = grain * 0.65 + f2 * 0.35 - (kind === "wood_wet" ? seam * 0.65 : 0);
+        if (kind === "wood_splinter_inner") {
+          const splShade = 0.78 + grain * 0.35 + f2 * 0.14;
+          r = 158 * splShade;
+          g = 122 * splShade;
+          b = 80 * splShade;
+          rough = 212 - grain * 30;
+        } else {
+          const shade = 0.72 + (plankIdx % 2) * 0.08 + grain * 0.28 - seam * 0.45;
+          r = 74 * shade;
+          g = 52 * shade;
+          b = 36 * shade;
+          rough = 135 - grain * 36 + seam * 70;
+        }
       } else if (kind === "cloth_crimson" || kind === "cloth_wraith") {
-        const weave = ((x & 3) < 2 ? 0.6 : 0.4) * 0.5 + ((y & 3) < 2 ? 0.6 : 0.4) * 0.5;
+        const wx = Math.floor(x / s) & 3;
+        const wy = Math.floor(y / s) & 3;
+        const weave = (wx < 2 ? 0.6 : 0.4) * 0.5 + (wy < 2 ? 0.6 : 0.4) * 0.5;
         h = weave * 0.55 + f1 * 0.45;
         const shade = 0.8 + f1 * 0.32;
         if (kind === "cloth_crimson") {
@@ -470,7 +530,8 @@ function buildMetalOrWoodMaterial(kind) {
 
   mapCtx.putImageData(mapImg, 0, 0);
   roughCtx.putImageData(roughImg, 0, 0);
-  const normalCanvas = buildNormalCanvas(height, isWood ? 3.2 : 2.1);
+  const isArmor = kind === "armor_silver" || kind === "armor_dark" || kind === "armor_gold";
+  const normalCanvas = buildNormalCanvas(height, isWood ? 3.2 : isArmor ? 0.85 : 2.1);
 
   return {
     map: wrapTexture(mapCanvas, true),
@@ -481,6 +542,7 @@ function buildMetalOrWoodMaterial(kind) {
 
 // Luminous radial stained-glass cathedral Rose Window texture set
 function buildGlassRoseMaterial() {
+  const s = TEX_SIZE / 512;
   const mapCanvas = makeCanvas();
   const emCanvas = makeCanvas();
   const roughCanvas = makeCanvas();
@@ -539,7 +601,7 @@ function buildGlassRoseMaterial() {
         const grad = ctxTarget.createRadialGradient(
           cx + Math.cos(aMid) * (rIn + rOut) * 0.48,
           cy + Math.sin(aMid) * (rIn + rOut) * 0.48,
-          2,
+          2 * s,
           cx,
           cy,
           rOut * 1.1,
@@ -553,7 +615,7 @@ function buildGlassRoseMaterial() {
         // Gothic pointed trefoil inner arch detail inside outer petals
         if (ring.r1 > 0.4) {
           ctxTarget.strokeStyle = "#090b10";
-          ctxTarget.lineWidth = ring.lead;
+          ctxTarget.lineWidth = ring.lead * s;
           ctxTarget.stroke();
         }
       }
@@ -564,13 +626,13 @@ function buildGlassRoseMaterial() {
   for (const ctxTarget of [mapCtx, emCtx]) {
     ctxTarget.strokeStyle = "#080a0f";
     for (const frac of [0.16, 0.42, 0.72, 0.96]) {
-      ctxTarget.lineWidth = frac > 0.9 ? 10 : 6;
+      ctxTarget.lineWidth = (frac > 0.9 ? 10 : 6) * s;
       ctxTarget.beginPath();
       ctxTarget.arc(cx, cy, frac * maxR, 0, Math.PI * 2);
       ctxTarget.stroke();
     }
     // 12 primary tracery mullions
-    ctxTarget.lineWidth = 5;
+    ctxTarget.lineWidth = 5 * s;
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
       ctxTarget.beginPath();
@@ -611,17 +673,21 @@ const STONE_KINDS = new Set([
   "stone_wet",
   "stone_carved",
   "stone_cracked",
+  "stone_fracture_inner",
   "marble_pale",
   "basalt_dark",
 ]);
 
 const METAL_WOOD_KINDS = new Set([
   "iron_forged",
+  "chainmail_dark",
   "bronze_gilt",
+  "bronze_inner",
   "armor_silver",
   "armor_dark",
   "armor_gold",
   "wood_wet",
+  "wood_splinter_inner",
   "cloth_crimson",
   "cloth_wraith",
 ]);
