@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#070b17" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <link rel="manifest" href="../../manifest.webmanifest" />
+    <link rel="icon" href="../../icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="../../icon-180.png" />
+    <link rel="stylesheet" href="../../shared/style.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <title>Vesper Tide</title>
+  </head>
+  <body>
+    <main class="vt-app" id="vt-app">
+      <canvas id="vt-canvas" class="vt-canvas"></canvas>
+
+      <!-- Boot / Asset Loader Overlay -->
+      <section id="vt-loading" class="vt-loading" aria-live="polite">
+        <div class="vt-loading-card">
+          <div class="vt-crest">🔱</div>
+          <div class="vt-loading-title">VESPER TIDE</div>
+          <div id="vt-loading-sub" class="vt-loading-sub">Forging 42 Gothic 3D Assets…</div>
+          <div class="vt-progress-track">
+            <div id="vt-progress-fill" class="vt-progress-fill"></div>
+          </div>
+          <div id="vt-loading-count" class="vt-loading-count">0 / 42</div>
+        </div>
+      </section>
+
+      <!-- Top-Center Minimal Dark-Fantasy HUD (top corners completely empty) -->
+      <header class="vt-top" id="vt-hud" hidden>
+        <div class="vt-hud-pill">
+          <div class="vt-hud-head">
+            <span id="vt-zone-label" class="vt-zone-label">THE SUNKEN CLOISTER</span>
+            <div id="vt-braziers" class="vt-brazier-pips" aria-label="Sanctuary Braziers">
+              <span class="vt-pip" data-idx="0">🔥</span>
+              <span class="vt-pip" data-idx="1">🔥</span>
+              <span class="vt-pip" data-idx="2">🔥</span>
+            </div>
+          </div>
+
+          <div class="vt-bars">
+            <div class="vt-bar vt-bar-hp" aria-label="Health">
+              <div id="vt-hp-fill" class="vt-bar-fill"></div>
+              <span id="vt-hp-text" class="vt-bar-text">100 / 100</span>
+            </div>
+            <div class="vt-subbars">
+              <div class="vt-bar vt-bar-stam" aria-label="Stamina">
+                <div id="vt-stam-fill" class="vt-bar-fill"></div>
+              </div>
+              <div class="vt-bar vt-bar-rad" aria-label="Radiance">
+                <div id="vt-rad-fill" class="vt-bar-fill"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Boss Odran Bar (visible during Sanctuary Nave fight) -->
+        <div id="vt-boss-bar" class="vt-boss-bar" hidden>
+          <div class="vt-boss-head">
+            <span id="vt-boss-name" class="vt-boss-name">ODRAN, THE BELL-WARDEN</span>
+            <span id="vt-boss-phase" class="vt-boss-phase">PHASE I</span>
+          </div>
+          <div class="vt-boss-hp-track">
+            <div id="vt-boss-hp-fill" class="vt-boss-hp-fill"></div>
+          </div>
+          <div class="vt-boss-stag-track">
+            <div id="vt-boss-stag-fill" class="vt-boss-stag-fill"></div>
+          </div>
+        </div>
+
+        <!-- Surge Warning / Zone Transition Toast -->
+        <div
+          id="vt-banner-toast"
+          class="vt-banner-toast"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></div>
+      </header>
+
+      <!-- Floating Virtual Thumbstick Visual (shown during touch-drag) -->
+      <div id="vt-stick" class="vt-stick" hidden>
+        <div id="vt-stick-knob" class="vt-stick-knob"></div>
+      </div>
+
+      <!-- Bottom Ergonomic One-Thumb Controls -->
+      <section class="vt-controls" id="vt-controls" hidden>
+        <!-- Contextual Dismissible Coach Pill -->
+        <div id="vt-coach" class="vt-coach" role="status" aria-live="polite" hidden>
+          <span id="vt-coach-text" class="vt-coach-text"></span>
+          <button
+            id="btn-coach-close"
+            class="vt-coach-close"
+            type="button"
+            aria-label="Dismiss hint"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="vt-dock-row">
+          <!-- Bottom-Left Compact Menu Button (>=48px) -->
+          <div class="vt-left-cluster">
+            <button id="btn-menu" class="vt-util-btn" type="button" aria-label="Open pause menu">
+              <span>☰</span>
+            </button>
+            <div id="vt-bless-badges" class="vt-bless-badges" aria-label="Active Blessings"></div>
+          </div>
+
+          <!-- Bottom-Right Ergonomic Thumb-Arc Action Cluster -->
+          <div class="vt-action-arc">
+            <button
+              id="btn-flask"
+              class="vt-orb-btn vt-btn-flask"
+              type="button"
+              aria-label="Drink Vesper Flask"
+            >
+              <span class="orb-ico">🧪</span>
+              <span id="lbl-flask" class="orb-sub">3</span>
+            </button>
+
+            <button
+              id="btn-cleave"
+              class="vt-orb-btn vt-btn-cleave"
+              type="button"
+              aria-label="Radiance Cleave"
+            >
+              <svg class="vt-ring-svg" viewBox="0 0 60 60" aria-hidden="true">
+                <circle class="vt-ring-bg" cx="30" cy="30" r="26" />
+                <circle id="vt-cleave-ring" class="vt-ring-fg" cx="30" cy="30" r="26" />
+              </svg>
+              <span class="orb-ico">🌊</span>
+              <span class="orb-sub">CLEAVE</span>
+            </button>
+
+            <button
+              id="btn-dash"
+              class="vt-orb-btn vt-btn-dash"
+              type="button"
+              aria-label="Tide-Dash"
+            >
+              <span class="orb-ico">💨</span>
+              <span class="orb-sub">DASH</span>
+            </button>
+
+            <button
+              id="btn-attack"
+              class="vt-orb-btn vt-btn-attack"
+              type="button"
+              aria-label="Strike or Storm Parry"
+            >
+              <span id="ico-attack" class="orb-ico">⚔️</span>
+              <span id="lbl-attack" class="orb-sub">STRIKE</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 360 Photo Mode Bottom Bar -->
+      <section id="vt-photo-bar" class="vt-photo-bar" hidden>
+        <div class="vt-photo-hint">Drag anywhere to orbit 360° · Pinch or slide to zoom</div>
+        <div class="vt-photo-actions">
+          <input
+            id="photo-zoom"
+            class="vt-photo-slider"
+            type="range"
+            min="4"
+            max="26"
+            step="0.5"
+            value="10"
+            aria-label="Camera Zoom"
+          />
+          <button id="btn-photo-flash" class="vt-photo-btn" type="button">⚡ Lightning</button>
+          <button id="btn-photo-exit" class="vt-photo-btn primary" type="button">Exit Photo</button>
+        </div>
+      </section>
+
+      <!-- Live 3D Title Overlay -->
+      <section id="vt-title" class="vt-title" hidden>
+        <div class="vt-title-top">
+          <div class="vt-title-kicker">THREE.JS + BLENDER 4.0 DARK-FANTASY ODYSSEY</div>
+          <h1 class="vt-title-brand">VESPER TIDE</h1>
+          <p class="vt-title-sub">
+            Wield steel &amp; storm-parry through the flooded cathedral. Lure the Bell-Warden
+            through shattering ruins.
+          </p>
+        </div>
+
+        <div class="vt-title-bottom">
+          <div id="vt-meta-strip" class="vt-meta-strip">
+            <span>🏅 <b id="meta-medals">0</b>/6 Medals</span>
+            <span class="sep">·</span>
+            <span>👑 <b id="meta-wins">0</b> Clears</span>
+            <span class="sep">·</span>
+            <span id="meta-best-wrap">⏱ <b id="meta-best">—</b></span>
+          </div>
+
+          <div class="vt-title-btns">
+            <button id="btn-continue" class="vt-btn vt-btn-gold" type="button" hidden>
+              Continue Odyssey
+            </button>
+            <button id="btn-new-odyssey" class="vt-btn vt-btn-primary" type="button">
+              Begin Odyssey
+            </button>
+            <div class="vt-title-row-2">
+              <button id="btn-ng-plus" class="vt-btn vt-btn-secondary" type="button" hidden>
+                Abyssal NG+<span id="lbl-ng-tier">1</span>
+              </button>
+              <button id="btn-boss-rush" class="vt-btn vt-btn-secondary" type="button">
+                ⚡ Boss Rush
+              </button>
+              <button id="btn-how-to" class="vt-btn vt-btn-secondary" type="button">
+                📖 Controls
+              </button>
+            </div>
+            <a class="vt-back-link" href="../../">‹ Back to Games</a>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3-Card Tide Blessing Modal (on Sanctuary Brazier Ignition) -->
+      <section id="vt-blessing-modal" class="vt-modal" hidden>
+        <div class="vt-sheet">
+          <div class="vt-sheet-kicker">SANCTUARY BRAZIER KINDLED</div>
+          <h2 id="vt-blessing-title" class="vt-sheet-title">Choose a Tide Blessing</h2>
+          <p class="vt-sheet-sub">Vesper Flasks restored · Checkpoint carved in storm-stone</p>
+          <div id="vt-blessing-cards" class="vt-blessing-cards"></div>
+        </div>
+      </section>
+
+      <!-- Pause / Settings Bottom Sheet -->
+      <section id="vt-pause-modal" class="vt-modal" hidden>
+        <div class="vt-sheet">
+          <div class="vt-sheet-head">
+            <div>
+              <div class="vt-sheet-kicker">PILGRIM PAUSE</div>
+              <h2 class="vt-sheet-title">Cathedral Vigil</h2>
+            </div>
+            <button id="btn-pause-close" class="vt-close-btn" type="button" aria-label="Resume">
+              ✕
+            </button>
+          </div>
+
+          <div class="vt-pause-actions">
+            <button id="btn-resume" class="vt-btn vt-btn-primary" type="button">Resume</button>
+            <button id="btn-photo-mode" class="vt-btn vt-btn-secondary" type="button">
+              📷 360° Photo Mode
+            </button>
+            <div class="vt-setting-row">
+              <button id="btn-sound-toggle" class="vt-btn vt-btn-secondary" type="button">
+                🔊 Sound: On
+              </button>
+              <button id="btn-quality-toggle" class="vt-btn vt-btn-secondary" type="button">
+                ✨ Quality: Auto
+              </button>
+            </div>
+            <button id="btn-pause-guide" class="vt-btn vt-btn-secondary" type="button">
+              📖 Combat &amp; Parry Guide
+            </button>
+            <button id="btn-restart-checkpoint" class="vt-btn vt-btn-secondary" type="button">
+              🔥 Return to Brazier
+            </button>
+            <button id="btn-quit-title" class="vt-btn vt-btn-danger" type="button">
+              Title Screen
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- How to Play Guide Sheet -->
+      <section id="vt-guide-modal" class="vt-modal" hidden>
+        <div class="vt-sheet">
+          <div class="vt-sheet-head">
+            <div>
+              <div class="vt-sheet-kicker">ONE-THUMB PORTRAIT MASTERY</div>
+              <h2 class="vt-sheet-title">Way of the Tide-Knight</h2>
+            </div>
+            <button
+              id="btn-guide-close"
+              class="vt-close-btn"
+              type="button"
+              aria-label="Close guide"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="vt-guide-list">
+            <div class="vt-guide-item">
+              <div class="g-ico">👆</div>
+              <div>
+                <strong>Hold &amp; Drag to Wading-Move</strong>
+                <p>Slide anywhere on the screen to steer smoothly through ankle-deep water.</p>
+              </div>
+            </div>
+            <div class="vt-guide-item">
+              <div class="g-ico">⚔️</div>
+              <div>
+                <strong>Tap Anywhere or ⚔️ for 3-Hit Combo</strong>
+                <p>
+                  Chain horizontal sweeps into an arcing greatsword slam. Quick-flick to Tide-Dash.
+                </p>
+              </div>
+            </div>
+            <div class="vt-guide-item">
+              <div class="g-ico">✦</div>
+              <div>
+                <strong>Golden Glint = STORM PARRY</strong>
+                <p>
+                  When a foe's crimson ring or flying orb flashes <b>GOLD</b> (or a bridge wave
+                  crests), tap Strike/Dash to parry, reflect magic, and open a 2.2× Riposte!
+                </p>
+              </div>
+            </div>
+            <div class="vt-guide-item">
+              <div class="g-ico">🪨</div>
+              <div>
+                <strong>Destructible Ruins &amp; Boss Crush</strong>
+                <p>
+                  Shatter cracked Gothic columns onto enemies—and lure Odran's crimson bull-rush
+                  into a Nave pillar to drop him to one knee!
+                </p>
+              </div>
+            </div>
+            <div class="vt-guide-item">
+              <div class="g-ico">🌊</div>
+              <div>
+                <strong>Tidal Surges &amp; Raised Refuges</strong>
+                <p>
+                  On the Storm Viaduct, climb the raised side alcoves before walls of ocean water
+                  sweep the bridge—or Dash / Wave-Parry straight through!
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <button id="btn-guide-ok" class="vt-btn vt-btn-primary" type="button">Got It</button>
+        </div>
+      </section>
+
+      <!-- End of Run (Victory / Defeat) Overlay -->
+      <section id="vt-end-modal" class="vt-modal" hidden>
+        <div class="vt-sheet vt-end-sheet">
+          <div id="vt-end-kicker" class="vt-sheet-kicker">BELLS OF THE DEEP</div>
+          <h2 id="vt-end-title" class="vt-end-title">THE TIDE SUBSIDES</h2>
+          <p id="vt-end-sub" class="vt-sheet-sub"></p>
+
+          <div id="vt-end-stats" class="vt-end-stats"></div>
+          <div id="vt-end-medals" class="vt-end-medals"></div>
+
+          <div class="vt-end-btns">
+            <button id="btn-end-primary" class="vt-btn vt-btn-gold" type="button">
+              Enter Abyssal NG+
+            </button>
+            <button id="btn-end-secondary" class="vt-btn vt-btn-secondary" type="button">
+              New Odyssey
+            </button>
+            <a class="vt-back-link" href="../../">‹ Back to Games</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./game.js"></script>
+  </body>
+</html>
